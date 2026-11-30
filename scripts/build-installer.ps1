@@ -165,7 +165,8 @@ function Install-Nsis {
     Write-Host "下载 NSIS $nsisVersion（约 2.3 MB）…"
     # curl.exe 在 Windows 10 及以后是系统自带的；Invoke-WebRequest 在本机走代理时
     # 常常卡在 TLS 阶段，而构建脚本不该因为网络细节挂住。
-    & curl.exe -fsSL --retry 2 --connect-timeout 20 --max-time 300 -o $zip $nsisUrl
+    # --ssl-revoke-best-effort 避免 CI runner 访问不到 CRL/OCSP 时 Schannel 报 CRYPT_E_REVOCATION_OFFLINE。
+    & curl.exe -fsSL --ssl-revoke-best-effort --retry 2 --connect-timeout 20 --max-time 300 -o $zip $nsisUrl
     if ($LASTEXITCODE) {
       Remove-Item $zip -Force -ErrorAction SilentlyContinue
       throw "下载 NSIS 失败（curl 退出码 $LASTEXITCODE）：$nsisUrl"

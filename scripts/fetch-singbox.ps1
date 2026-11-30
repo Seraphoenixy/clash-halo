@@ -78,7 +78,9 @@ if (-not (Test-CachedZip)) {
   # curl.exe ships with Windows 10 and later. Invoke-WebRequest goes through the
   # machine's proxy settings, which on a runner is fine but locally has hung on
   # this project before; curl keeps the behaviour predictable in both places.
-  & curl.exe -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 900 -o $zip $url
+  # --ssl-revoke-best-effort avoids Schannel failing with CRYPT_E_REVOCATION_OFFLINE
+  # when a CRL/OCSP server is unreachable (e.g. on CI runners); SHA-256 is still verified below.
+  & curl.exe -fsSL --ssl-revoke-best-effort --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 900 -o $zip $url
   if ($LASTEXITCODE) {
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
     throw "下载内核失败（curl 退出码 $LASTEXITCODE）：$url"
