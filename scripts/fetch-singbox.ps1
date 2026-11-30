@@ -31,8 +31,8 @@ if ([string]::IsNullOrEmpty($CacheDir)) { $CacheDir = Join-Path $root 'prototype
 
 # Must match the release the application was validated against. Changing it means
 # re-running the whole verification record in docs/验证记录.md, not just a rebuild.
-$version = '1.14.4'
-$zipSha256 = '99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df'
+$version = '1.14.6'
+$zipSha256 = 'c298c9c295d320ac838aa284a36121cd6f1450feb6768b56fa4ed59f0d24517b'
 $url = "https://github.com/SagerNet/sing-box/releases/download/v$version/sing-box-$version-windows-amd64.zip"
 
 New-Item -ItemType Directory -Force $BinDir, $CacheDir | Out-Null

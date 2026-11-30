@@ -57,6 +57,50 @@ func seedActiveConfig(t *testing.T, a *App) {
 	}
 }
 
+func TestTunEnablePreservesNaiveQUIC(t *testing.T) {
+	a := newTunTestApp(t)
+	_, errObj := request(t, a, contract.ActionConfigApply, map[string]any{
+		"config": `{
+  "log": {"level": "warn", "timestamp": true},
+  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 17890}],
+  "outbounds": [
+    {"type": "naive", "tag": "proxy", "server": "node.example.com", "server_port": 443,
+     "username": "u", "password": "p", "quic": true, "udp_over_tcp": true,
+     "tls": {"enabled": true, "server_name": "node.example.com"}},
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {"final": "proxy"}
+}`,
+		"startCore": false,
+	})
+	if errObj != nil {
+		t.Fatalf("seed config: %v (%s)", errObj, errObj.Detail)
+	}
+	a.tunServiceAPI = &fakeTunService{}
+	if _, e := request(t, a, contract.ActionTunSetEnabled, map[string]any{"enabled": true}); e != nil {
+		t.Fatalf("enable failed: %v", e)
+	}
+	raw, err := os.ReadFile(a.tunRuntimeConfigPath())
+	if err != nil {
+		t.Fatalf("read runtime config: %v", err)
+	}
+	if !strings.Contains(string(raw), `"quic":true`) {
+		t.Fatalf("TUN document lost the user's HTTP/3 setting: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"udp_over_tcp":true`) {
+		t.Fatalf("TUN document lost UDP forwarding: %s", raw)
+	}
+	// The ordinary config is untouched: proxy mode keeps HTTP/3.
+	active, err := os.ReadFile(a.activeConfigPath())
+	if err != nil {
+		t.Fatalf("read active config: %v", err)
+	}
+	if !strings.Contains(string(active), `"quic": true`) &&
+		!strings.Contains(string(active), `"quic":true`) {
+		t.Fatalf("active config lost the user's HTTP/3 setting: %s", active)
+	}
+}
+
 func TestTunOfferedWhenServicePresent(t *testing.T) {
 	a := newTunTestApp(t)
 	snap := a.Store.Snapshot()

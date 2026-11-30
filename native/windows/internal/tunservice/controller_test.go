@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,7 +80,7 @@ func runFakeCore(args []string) {
 		os.Exit(1)
 	}
 	if path := os.Getenv("HALO_TEST_CORE_MARKER"); path != "" {
-		_ = os.WriteFile(path, []byte(adapter), 0o600)
+		_ = os.WriteFile(path, []byte(fmt.Sprintf("%s %d", adapter, os.Getpid())), 0o600)
 	}
 	time.Sleep(60 * time.Second)
 	os.Exit(0)
@@ -148,7 +150,20 @@ func newFixture(t *testing.T) *fixture {
 	f.ctl.grace = 500 * time.Millisecond
 	f.ctl.ready = func(name string) bool {
 		body, err := os.ReadFile(f.marker)
-		return err == nil && strings.TrimSpace(string(body)) == name
+		if err != nil {
+			return false
+		}
+		fields := strings.Fields(string(body))
+		if len(fields) != 2 || fields[0] != name {
+			return false
+		}
+		pid, err := strconv.Atoi(fields[1])
+		if err != nil {
+			return false
+		}
+		// A leftover marker from a stopped core must not make the next start
+		// look ready before its own adapter exists.
+		return processAlivePID(pid)
 	}
 	t.Cleanup(f.ctl.Shutdown)
 	return f
@@ -209,6 +224,105 @@ func TestControllerStartStop(t *testing.T) {
 	}
 	if processAlive(t, st.PID) {
 		t.Fatalf("core %d survived Stop", st.PID)
+	}
+}
+
+func TestControllerRestartRecreatesCore(t *testing.T) {
+	f := newFixture(t)
+	path := f.writeConfig(t, "runtime.json", fakeTunConfig)
+	if e := f.ctl.Start(path, os.Getpid()); e != nil {
+		t.Fatalf("Start: %v", e)
+	}
+	first := f.ctl.Status()
+	if first.State != "running" || first.PID <= 0 {
+		t.Fatalf("status = %+v", first)
+	}
+
+	f.ctl.Restart("test restart")
+
+	second := f.ctl.Status()
+	if second.State != "running" || second.PID <= 0 {
+		t.Fatalf("status after restart = %+v", second)
+	}
+	if second.PID == first.PID {
+		t.Fatalf("restart reused pid %d", first.PID)
+	}
+	if processAlive(t, first.PID) {
+		t.Fatalf("old core %d survived restart", first.PID)
+	}
+	if got := f.attemptNames(t); len(got) != 2 {
+		t.Fatalf("attempts = %v, want two starts", got)
+	}
+}
+
+func TestControllerRestartIsIgnoredWithoutARunningCore(t *testing.T) {
+	f := newFixture(t)
+	f.ctl.Restart("nothing to restart")
+	if st := f.ctl.Status(); st.State != "stopped" || st.PID != 0 {
+		t.Fatalf("status = %+v", st)
+	}
+	if got := f.attemptNames(t); len(got) != 0 {
+		t.Fatalf("restart launched a core: %v", got)
+	}
+}
+
+// A resume must not restart the core until a physical default route is back.
+// Restarting against a half-connected interface reproduces the broken state.
+func TestControllerResumeWaitsForPhysicalNetwork(t *testing.T) {
+	f := newFixture(t)
+	path := f.writeConfig(t, "runtime.json", fakeTunConfig)
+	if e := f.ctl.Start(path, os.Getpid()); e != nil {
+		t.Fatalf("Start: %v", e)
+	}
+	firstPID := f.ctl.Status().PID
+
+	f.ctl.resumeWait = 2 * time.Second
+	f.ctl.resumePoll = 5 * time.Millisecond
+	f.ctl.resumeSettle = 0
+	f.ctl.resumeCooldown = 0
+	var probes atomic.Int32
+	f.ctl.networkReady = func(string) bool {
+		return probes.Add(1) >= 3
+	}
+
+	f.ctl.ScheduleResumeRecovery()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := f.ctl.Status(); st.State == "running" && st.PID != firstPID {
+			if probes.Load() < 3 {
+				t.Fatalf("restart happened before the network was ready: %d probes", probes.Load())
+			}
+			if got := f.attemptNames(t); len(got) != 2 {
+				t.Fatalf("attempts = %v, want two starts", got)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("resume recovery did not restart the core; status = %+v", f.ctl.Status())
+}
+
+func TestControllerResumeLeavesTunnelAloneWithoutPhysicalNetwork(t *testing.T) {
+	f := newFixture(t)
+	path := f.writeConfig(t, "runtime.json", fakeTunConfig)
+	if e := f.ctl.Start(path, os.Getpid()); e != nil {
+		t.Fatalf("Start: %v", e)
+	}
+	first := f.ctl.Status()
+
+	f.ctl.resumeWait = 100 * time.Millisecond
+	f.ctl.resumePoll = 10 * time.Millisecond
+	f.ctl.resumeSettle = 0
+	f.ctl.resumeCooldown = 0
+	f.ctl.networkReady = func(string) bool { return false }
+
+	f.ctl.ScheduleResumeRecovery()
+	time.Sleep(300 * time.Millisecond)
+	if st := f.ctl.Status(); st.State != "running" || st.PID != first.PID {
+		t.Fatalf("status changed without a physical network: %+v", st)
+	}
+	if got := f.attemptNames(t); len(got) != 1 {
+		t.Fatalf("tunnel was restarted without a physical network: %v", got)
 	}
 }
 
@@ -350,6 +464,10 @@ func TestUnknownActionIsRejected(t *testing.T) {
 
 func processAlive(t *testing.T, pid int) bool {
 	t.Helper()
+	return processAlivePID(pid)
+}
+
+func processAlivePID(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

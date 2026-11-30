@@ -51,11 +51,11 @@ func (f *fakeStore) Update(fn func(*state.Snapshot)) (state.Snapshot, error) {
 }
 
 type fakeSupervisor struct {
-	running bool
-	pid     int
+	running  bool
+	pid      int
 	startErr error
-	stops   int
-	starts  int
+	stops    int
+	starts   int
 }
 
 func (f *fakeSupervisor) Start(string) (int, error) {
@@ -85,14 +85,14 @@ type fakeRedactor struct{ secrets []string }
 func (f *fakeRedactor) Set(secrets ...string) { f.secrets = secrets }
 
 type harness struct {
-	configs *fakeConfigs
-	store   *fakeStore
-	super   *fakeSupervisor
-	deps    Deps
-	health  error
-	validate error
-	rollbacks int
-	repointed int
+	configs     *fakeConfigs
+	store       *fakeStore
+	super       *fakeSupervisor
+	deps        Deps
+	health      error
+	validate    error
+	rollbacks   int
+	repointed   int
 	reloadCalls int
 }
 
@@ -109,12 +109,12 @@ func newHarness(t *testing.T) *harness {
 		super:   &fakeSupervisor{pid: 99},
 	}
 	h.deps = Deps{
-		Configs:    h.configs,
-		Store:      h.store,
-		Supervisor: h.super,
-		Log:        &fakeLog{},
-		Redactor:   &fakeRedactor{},
-		CorePath:   "sing-box.exe",
+		Configs:      h.configs,
+		Store:        h.store,
+		Supervisor:   h.super,
+		Log:          &fakeLog{},
+		Redactor:     &fakeRedactor{},
+		CorePath:     "sing-box.exe",
 		ReconcileTun: func() {},
 		ReloadTun: func(string, string, int) *contract.ErrorObj {
 			h.reloadCalls++
@@ -125,7 +125,7 @@ func newHarness(t *testing.T) *harness {
 			h.rollbacks++
 			return nil
 		},
-		HealthCheck: func(string, string) error { return h.health },
+		HealthCheck:        func(string, string) error { return h.health },
 		RepointSystemProxy: func(string) { h.repointed++ },
 	}
 	return h
@@ -204,6 +204,28 @@ func TestApplyInTunModeReloadsInsteadOfPromoting(t *testing.T) {
 	}
 	if h.configs.promoted != 0 || h.super.starts != 0 {
 		t.Fatal("the TUN path must not promote or start the normal core")
+	}
+}
+
+func TestApplyPreservesActiveNodeWithoutNodeMetadata(t *testing.T) {
+	h := newHarness(t)
+	h.store.snap.ActiveNodeID = "n1"
+	h.store.snap.ActiveNodeName = "node one"
+
+	_, errObj := New(h.deps).Apply(Params{Config: "{}", Mode: "rule"})
+	if errObj != nil {
+		t.Fatalf("Apply: %v", errObj)
+	}
+	if h.store.snap.ActiveNodeID != "n1" || h.store.snap.ActiveNodeName != "node one" {
+		t.Fatalf("routing re-apply cleared the active node: %+v", h.store.snap)
+	}
+
+	_, errObj = New(h.deps).Apply(Params{Config: "{}", NodeID: "n2", NodeName: "node two"})
+	if errObj != nil {
+		t.Fatalf("Apply with node: %v", errObj)
+	}
+	if h.store.snap.ActiveNodeID != "n2" || h.store.snap.ActiveNodeName != "node two" {
+		t.Fatalf("node apply did not update the active node: %+v", h.store.snap)
 	}
 }
 

@@ -1,0 +1,280 @@
+# 中国大陆头部服务的域名后缀，供 gen_builtin_rulesets.py 生成 geosite-cn。
+#
+# 每行一个后缀，不含前导点；生成器会把它转成 sing-box 的 domain_suffix。
+# 只收录使用非 .cn 顶级域的入口：`cn` 本身已作为一条后缀写入，覆盖全部 .cn。
+# 国际版站点（tiktok.com、bilibili.tv、trip.com 等）不在此列：它们需要代理。
+
+# 腾讯
+qq.com
+tencent.com
+tencentcloud.com
+tencent-cloud.com
+qcloud.com
+myqcloud.com
+qcloudimg.com
+qcloudcdn.com
+tencentcs.com
+weixin.com
+wechat.com
+servicewechat.com
+weixinbridge.com
+gtimg.com
+weiyun.com
+tencentmusic.com
+qqmusic.com
+kugou.com
+wegame.com
+dnspod.com
+sogou.com
+sogoucdn.com
+
+# 阿里巴巴
+alibaba.com
+alibaba-inc.com
+alibabacloud.com
+alibabagroup.com
+aliyun.com
+aliyuncs.com
+aliyuncdn.com
+taobao.com
+tmall.com
+alipay.com
+alipayobjects.com
+alicdn.com
+aliimg.com
+1688.com
+dingtalk.com
+amap.com
+autonavi.com
+cainiao.com
+fliggy.com
+youku.com
+tudou.com
+hichina.com
+mmstat.com
+taobaocdn.com
+alimama.com
+alipan.com
+aliyundrive.com
+antgroup.com
+
+# 字节跳动
+bytedance.com
+bytedance.net
+bytedns.net
+bytednsdoc.com
+byteimg.com
+bytegoofy.com
+douyin.com
+douyinpic.com
+douyinvod.com
+douyincdn.com
+douyinpay.com
+iesdouyin.com
+toutiao.com
+toutiaoimg.com
+ixigua.com
+ixiguavideo.com
+snssdk.com
+pstatp.com
+amemv.com
+feishu.net
+jianying.com
+volccdn.com
+volces.com
+volcengine.com
+vlabvod.com
+dongchedi.com
+fanqienovel.com
+changdunovel.com
+wukong.com
+
+# 百度
+baidu.com
+bdstatic.com
+bdimg.com
+baidupcs.com
+baidubce.com
+bcebos.com
+baiducontent.com
+hao123.com
+iqiyi.com
+qiyi.com
+71.am
+baifubao.com
+
+# 京东
+jd.com
+360buy.com
+360buyimg.com
+jdcloud.com
+jdpay.com
+jingdong.com
+
+# 网易
+163.com
+126.com
+126.net
+netease.com
+netease.im
+yeah.net
+lofter.com
+163yun.com
+neteasegames.com
+youdao.com
+
+# 新浪、搜狐、360
+sina.com
+weibo.com
+sinaapp.com
+sohu.com
+sohucs.com
+17173.com
+360.com
+360safe.com
+qhimg.com
+qhres.com
+qiku.com
+haosou.com
+
+# 美团、大众点评
+meituan.com
+meituan.net
+dianping.com
+sankuai.com
+
+# 拼多多、唯品会、苏宁、当当
+pinduoduo.com
+yangkeduo.com
+pddpic.com
+vip.com
+vipstatic.com
+suning.com
+dangdang.com
+
+# 快手
+kuaishou.com
+kwaicdn.com
+kwimgs.com
+yximgs.com
+gifshow.com
+ksyun.com
+kuaishouzt.com
+chenzhongtech.com
+
+# 小米
+mi.com
+miui.com
+xiaomi.com
+xiaomi.net
+mi-img.com
+mipay.com
+duokan.com
+xiaomiyoupin.com
+
+# 华为、荣耀
+huawei.com
+huaweicloud.com
+hicloud.com
+vmall.com
+huaweistatic.com
+hwcdn.net
+harmonyos.com
+honor.com
+hihonor.com
+hihonorcdn.com
+
+# vivo、OPPO、一加、realme
+vivo.com
+vivoglobal.com
+oppo.com
+coloros.com
+heytap.com
+heytapmobi.com
+oppomobile.com
+oneplus.com
+realme.com
+
+# 滴滴
+xiaojukeji.com
+didichuxing.com
+didiglobal.com
+didiyun.com
+
+# 携程、去哪儿、同程、途牛
+ctrip.com
+qunar.com
+ly.com
+tuniu.com
+
+# 哔哩哔哩
+bilibili.com
+b23.tv
+hdslb.com
+hdslb.org
+bilivideo.com
+biliapi.net
+biligame.com
+biligame.net
+
+# 知乎、豆瓣、喜马拉雅、饿了么
+zhihu.com
+zhimg.com
+douban.com
+doubanio.com
+ximalaya.com
+xmcdn.com
+ele.me
+elemecdn.com
+
+# 小红书、贝壳、58
+xiaohongshu.com
+xhscdn.com
+ke.com
+lianjia.com
+58.com
+anjuke.com
+
+# 招聘、汽车、房产
+zhaopin.com
+zhipin.com
+bosszhipin.com
+51job.com
+liepin.com
+bitauto.com
+yiche.com
+fang.com
+
+# 直播、视频、音乐
+douyu.com
+huya.com
+yy.com
+mgtv.com
+migu.com
+maoyan.com
+
+# 金山办公与工具
+wps.com
+kingsoft.com
+iflytek.com
+
+# 运营商与银联
+chinatelecom.com
+chinaunicom.com
+chinamobile.com
+unionpay.com
+95516.com
+
+# 物流、新闻门户
+sf-express.com
+ifeng.com
+cctv.com
+xinhuanet.com
+
+# 云与 CDN
+qiniu.com
+qiniucdn.com
+qingcloud.com
+
+# .cn 顶级域
+cn

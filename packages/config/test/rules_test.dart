@@ -192,8 +192,13 @@ void main() {
       expect(geoAt, greaterThan(domainAt));
       expect(ipAt, greaterThan(geoAt));
       expect(rules[domainAt - 1]['action'], 'sniff');
-      expect(rules[geoAt - 1], {'action': 'resolve'});
-      expect(rules[ipAt - 1], {'action': 'resolve'});
+      // The resolver is named explicitly: without it `resolve` selects a
+      // server through the DNS rules, the Fake-IP rule answers, and the geoip
+      // rule is handed the synthetic address. That combination is what sent
+      // trae-api-cn.mchost.guru to route.final despite its real addresses
+      // being in geoip-cn.
+      expect(rules[geoAt - 1], {'action': 'resolve', 'server': 'local'});
+      expect(rules[ipAt - 1], {'action': 'resolve', 'server': 'local'});
 
       final literalRules = rulesOf(
         ConfigRequest(

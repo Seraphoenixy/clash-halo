@@ -165,6 +165,65 @@ func TestConcurrentUpdatesRaceFree(t *testing.T) {
 	}
 }
 
+// A restarted host cannot know whether the service-owned core is still alive,
+// so it reports TUN as disabled. The PID, adapter and elevated flag described
+// that dead process; leaving them behind made the snapshot claim "disabled" and
+// a live elevated core at the same time, and the UI showed a TUN PID next to a
+// switched-off control.
+func TestRestartClearsTunProcessDetails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runtime.json")
+	s, err := Open(path, "1.0.0", "sing-box.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(func(snap *Snapshot) {
+		snap.TunState = TunEnabled
+		snap.TunMessage = "TUN enabled"
+		snap.TunPID = 4242
+		snap.TunAdapter = "clash-halo"
+		snap.TunElevated = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := Open(path, "1.0.0", "sing-box.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s2.Snapshot()
+	if got.TunState != TunDisabled {
+		t.Fatalf("tun state = %s", got.TunState)
+	}
+	if got.TunPID != 0 || got.TunAdapter != "" || got.TunElevated {
+		t.Fatalf("stale tun process details survived the restart: %+v", got)
+	}
+	if got.TunMessage != "" {
+		t.Fatalf("tun message = %q, want empty", got.TunMessage)
+	}
+}
+
+// An earlier build could already persist the contradictory snapshot, so the
+// repair has to key off the state rather than only the enabled→disabled
+// transition of the current load.
+func TestDisabledTunSnapshotDropsStaleMessage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runtime.json")
+	raw := `{"stateVersion":7,"tunState":"disabled","tunMessage":"TUN 已启用",` +
+		`"tunPid":4242,"tunAdapter":"clash-halo","tunElevated":true}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path, "1.0.0", "sing-box.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Snapshot()
+	if got.TunMessage != "" || got.TunPID != 0 || got.TunAdapter != "" || got.TunElevated {
+		t.Fatalf("stale tun details survived: %+v", got)
+	}
+}
+
 // The core's *intent* has to survive a restart even though its *state* must not.
 //
 // These two facts used to be conflated: load() reset coreState to stopped (a

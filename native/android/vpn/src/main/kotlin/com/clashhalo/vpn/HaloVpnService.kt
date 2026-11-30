@@ -5,7 +5,7 @@
 // 配置经固定路径（filesDir/halo/config.json）传递，不接受任意路径或命令行。
 // 状态文件采用临时文件 + rename 原子替换，避免读到半个 JSON。
 //
-// 内核为 libbox（sing-box v1.14.4 移动库，从锁定源码构建，见 native/android/README.md）。
+// 内核为 libbox（从锁定的 sing-box 源码构建，见 native/android/README.md）。
 // 生命周期与官方 sing-box-for-android 同构：CommandServer 持有 StartedService，
 // OpenTun 用 VpnService.Builder 建 TUN 并把 fd 交给 libbox。
 //

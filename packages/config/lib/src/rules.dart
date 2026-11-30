@@ -149,8 +149,8 @@ class RoutingRule {
 /// in the catalogue's match order.
 ///
 /// Mirrors the reference client's routing intent. Its own rule list sends
-/// private ranges and mainland-China IPs direct and everything else through the
-/// proxy; this app has one proxy outbound and `route.final = proxy`, so the
+/// private ranges and mainland-China traffic direct and everything else through
+/// the proxy; this app has one proxy outbound and `route.final = proxy`, so the
 /// direct entries are the ones that actually change behaviour and the rest are
 /// declarations that still match what happens.
 ///
@@ -176,14 +176,88 @@ List<RoutingRule> defaultRules() => [
 
 /// Built-in sets that should bypass the proxy.
 ///
-/// Private ranges, the mainland IP table, and private domains must never be
-/// proxied: sending 192.168.x.x or a local host name through the proxy cannot
-/// work, and routing it there is the classic "the proxy broke my LAN" report.
+/// Private ranges, private domains, the mainland IP table and the mainland
+/// domain table must never be proxied: sending 192.168.x.x or a local host name
+/// through the proxy cannot work, and proxying domestic services adds a round
+/// trip to every request.
+///
+/// `geosite-cn` complements the IP table instead of replacing it. Fake-IP does
+/// not hide the destination from `geoip-cn`: the generator emits `resolve`
+/// before every geoip rule, so a domain is resolved to real addresses first
+/// (verified with a fake-IP connection to www.csdn.net). The domain set still
+/// earns its place for services whose addresses fall outside the mainland
+/// table (overseas CDN or anycast), and it classifies those without paying the
+/// resolve round trip. The Bilibili set is direct as well; the China set
+/// already carries its domains, and leaving the row labelled "proxy" while an
+/// earlier rule sends it direct would misstate what the list does.
 const Set<String> _directRuleSets = {
+  'geosite-cn',
+  'geosite-bilibili',
   'geosite-private',
   'geoip-private',
   'geoip-cn',
 };
+
+/// Tags of the seeded list shipped before `geosite-cn` existed, in match order.
+///
+/// Frozen rather than derived from [builtinRuleSets]: this is a snapshot of a
+/// previous release, and deriving it from the current catalogue would make the
+/// migration match lists it was never meant to touch.
+const List<String> _legacyDefaultTags = [
+  'geosite-youtube',
+  'geosite-bilibili',
+  'geosite-netflix',
+  'geosite-disney',
+  'geosite-category-ai',
+  'geosite-github',
+  'geosite-telegram',
+  'geosite-google',
+  'geosite-apple',
+  'geosite-microsoft',
+  'geosite-tiktok',
+  'geosite-category-games',
+  'geosite-private',
+  'geosite-geolocation',
+  'geoip-private',
+  'geoip-netflix',
+  'geoip-telegram',
+  'geoip-cn',
+];
+
+/// Direct tags of that previous release.
+const Set<String> _legacyDirectTags = {
+  'geosite-private',
+  'geoip-private',
+  'geoip-cn',
+};
+
+/// The new default list when [stored] is byte-for-byte the untouched seed list
+/// from the release before `geosite-cn` existed, otherwise null.
+///
+/// The distinction is the same one the first launch has to keep: an untouched
+/// seed is a default this build may replace, while a list the user edited,
+/// reordered, disabled or deleted is a decision and must be left alone. An
+/// empty stored list therefore returns null, so deleting every rule stays
+/// possible.
+List<RoutingRule>? upgradeSeededRules(List<RoutingRule> stored) {
+  if (stored.length != _legacyDefaultTags.length) return null;
+  for (var i = 0; i < stored.length; i++) {
+    final tag = _legacyDefaultTags[i];
+    final rule = stored[i];
+    final expectedAction = _legacyDirectTags.contains(tag)
+        ? RuleAction.direct
+        : RuleAction.proxy;
+    if (rule.id != tag ||
+        rule.kind != RuleKind.ruleSet ||
+        rule.value != tag ||
+        rule.action != expectedAction ||
+        !rule.enabled ||
+        rule.note.isNotEmpty) {
+      return null;
+    }
+  }
+  return defaultRules();
+}
 
 /// Why a rule cannot be used, or null when it is fine.
 ///

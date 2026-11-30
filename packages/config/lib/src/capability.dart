@@ -31,7 +31,7 @@ class CoreCapabilities {
 
   /// Whether this build emits a TUN inbound the core accepts.
   ///
-  /// Verified for the pinned Windows build: `sing-box 1.14.4 check` accepts
+  /// Verified for the pinned Windows build: `sing-box check` accepts
   /// the document produced by `applyTunInbound`. This says nothing about
   /// whether the interface can actually be opened — see
   /// [tunRequiresElevation].
@@ -59,7 +59,7 @@ class CoreCapabilities {
     // rather than a capability gap.
     ProxyProtocol.naive,
     // AnyTLS is an outbound in the pinned core (added in sing-box 1.12) and
-    // `sing-box 1.14.4 check` accepts the document this generator emits.
+    // `sing-box check` accepts the document this generator emits.
     ProxyProtocol.anytls,
   };
 
@@ -73,12 +73,12 @@ class CoreCapabilities {
 
   static const _defaultTls = {TlsKind.none, TlsKind.tls, TlsKind.reality};
 
-  /// sing-box 1.14.4 as shipped in `prototype/bin/sing-box.exe`.
+  /// sing-box 1.14.6 as staged in `prototype/bin/sing-box.exe`.
   ///
   /// TUN generation is verified against this exact binary; activation still
   /// requires an elevated process, so the elevation caveat stays explicit.
   static const singbox114 = CoreCapabilities(
-    version: '1.14.4',
+    version: '1.14.6',
     features: {'utls', 'reality', 'hysteria2-obfs', 'tuic', 'httpupgrade'},
     tunSupported: true,
     tunRequiresElevation: true,

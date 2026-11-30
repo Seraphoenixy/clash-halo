@@ -247,7 +247,14 @@ func (s *Supervisor) wait(cmd *exec.Cmd, coreLog io.Closer, done chan struct{}, 
 	// no live child, or it would wait on the same channel forever.
 	close(done)
 
-	s.log.Writef("[host] core exited after %s: %s", uptime.Round(time.Second), s.lastExit)
+	// A requested stop is reported as such. Windows gives a killed process a
+	// non-zero exit code, so logging the raw error made every normal shutdown
+	// look like a crash in the host log.
+	if unexpected {
+		s.log.Writef("[host] core exited after %s: %s", uptime.Round(time.Second), s.lastExit)
+	} else {
+		s.log.Writef("[host] core stopped after %s", uptime.Round(time.Second))
+	}
 	if unexpected && onExit != nil {
 		onExit(restarts, s.lastExit)
 	}

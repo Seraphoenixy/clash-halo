@@ -40,14 +40,47 @@ type Controller struct {
 	closing bool
 	// ready and grace are seams for tests: production uses the OS adapter
 	// list and the production grace period.
-	ready    func(string) bool
-	grace    time.Duration
-	hostPID  int
-	host     windows.Handle
-	watchEnd chan struct{}
+	ready        func(string) bool
+	networkReady func(string) bool
+	grace        time.Duration
+	hostPID      int
+	host         windows.Handle
+	watchEnd     chan struct{}
 	// configHash identifies the staged document currently running, so a
 	// repeated start with the same host and config is a no-op.
 	configHash string
+	// startConfig is the host's config path for the running core. It is kept
+	// so a resume can restart the core without a new request from the host.
+	// Guarded by opMu.
+	startConfig string
+
+	// Resume recovery. The waits are fields rather than constants so tests do
+	// not have to sleep through the production schedule. resumeEpoch makes a
+	// later wake supersede an earlier wait instead of being ignored by it.
+	resumeMu       sync.Mutex
+	resumeEpoch    int
+	resumeLast     time.Time
+	resumeWait     time.Duration
+	resumePoll     time.Duration
+	resumeSettle   time.Duration
+	resumeCooldown time.Duration
+
+	// Egress health watchdog. It catches the state the core cannot leave on
+	// its own: the process is alive and the adapter exists, but its outbound
+	// traffic goes back into the tunnel, so every dial and DNS query times
+	// out. The fields are seams so tests can run the schedule in milliseconds.
+	healthMu           sync.Mutex
+	healthEnd          chan struct{}
+	healthProbe        egressChecker
+	healthNewProbe     func(controller, secret, proxyTag string) egressChecker
+	physicalProbe      func(adapter string) bool
+	healthTargets      []string
+	proxyHealthTargets []string
+	healthInitialWait  time.Duration
+	healthPeriod       time.Duration
+	healthFailures     int
+	healthRestartAt    time.Time
+	healthRestarts     int
 }
 
 // NewController builds an idle controller. No process is started here.
@@ -60,10 +93,27 @@ func NewController(cfg Config, log Logger) *Controller {
 	// be less clear than creating them now.
 	_ = os.MkdirAll(cfg.RunDir, 0o700)
 	return &Controller{
-		cfg:   cfg,
-		log:   log,
-		ready: tunsup.AdapterExists,
-		grace: coreGracePeriod,
+		cfg:                cfg,
+		log:                log,
+		ready:              tunsup.AdapterExists,
+		networkReady:       physicalDefaultRouteExists,
+		grace:              coreGracePeriod,
+		resumeWait:         resumeNetworkWait,
+		resumePoll:         resumeNetworkPoll,
+		resumeSettle:       resumeSettleDelay,
+		resumeCooldown:     resumeRestartCooldown,
+		healthTargets:      healthTargets,
+		proxyHealthTargets: proxyHealthTargets,
+		healthNewProbe: func(controller, secret, proxyTag string) egressChecker {
+			probe := newCoreEgressProbe(controller, secret, healthProbeTimeout)
+			probe.proxyTag = proxyTag
+			return probe
+		},
+		physicalProbe: func(adapter string) bool {
+			return physicalEgressReachable(adapter, physicalProbeTimeout)
+		},
+		healthInitialWait: healthInitialDelay,
+		healthPeriod:      healthInterval,
 		status: tunsup.Status{
 			V:       tunsup.StatusVersion,
 			State:   tunsup.StateStopped,
@@ -124,7 +174,12 @@ func (c *Controller) Handle(req *Request) (any, *WireError) {
 func (c *Controller) Start(configPath string, hostPID int) *WireError {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
+	return c.startLocked(configPath, hostPID, false)
+}
 
+// startLocked is Start without the lock; force skips the "same document is
+// already running" shortcut that a power-resume restart must not take.
+func (c *Controller) startLocked(configPath string, hostPID int, force bool) *WireError {
 	if c.isClosing() {
 		return &WireError{Code: CodeServiceStopping, Message: "服务正在停止"}
 	}
@@ -150,8 +205,10 @@ func (c *Controller) Start(configPath string, hostPID int) *WireError {
 		return &WireError{Code: CodeRejected, Message: msg}
 	}
 	hash := digest(raw)
+	controller, controllerSecret := clashController(raw)
+	proxyTag := proxyOutboundTag(raw)
 
-	if c.alreadyRunning(hash, hostPID) {
+	if !force && c.alreadyRunning(hash, hostPID) {
 		return nil
 	}
 
@@ -168,10 +225,13 @@ func (c *Controller) Start(configPath string, hostPID int) *WireError {
 	c.setStatus(tunsup.StateStarting, 0, adapter, "正在启动内核", hostPID)
 	c.stopCoreLocked()
 	c.clearHostLocked()
+	watchEnd := make(chan struct{})
+	c.mu.Lock()
 	c.host = hostHandle
 	c.hostPID = hostPID
-	c.watchEnd = make(chan struct{})
-	go c.watchHost(hostHandle, hostPID, c.watchEnd)
+	c.watchEnd = watchEnd
+	c.mu.Unlock()
+	go c.watchHost(hostHandle, hostPID, watchEnd)
 
 	firstError := ""
 	startedAt := time.Now()
@@ -210,7 +270,18 @@ func (c *Controller) Start(configPath string, hostPID int) *WireError {
 		if err == nil {
 			c.core = proc
 			c.configHash = hash
+			c.startConfig = configPath
+			c.healthMu.Lock()
+			if c.healthNewProbe != nil {
+				c.healthProbe = c.healthNewProbe(controller, controllerSecret, proxyTag)
+			} else {
+				probe := newCoreEgressProbe(controller, controllerSecret, healthProbeTimeout)
+				probe.proxyTag = proxyTag
+				c.healthProbe = probe
+			}
+			c.healthMu.Unlock()
 			c.setStatus(tunsup.StateRunning, proc.PID(), name, "TUN 已启用", hostPID)
+			c.startEgressWatchdog()
 			c.log("tun started pid=%d adapter=%s host=%d", proc.PID(), name, hostPID)
 			return nil
 		}
@@ -244,6 +315,278 @@ func (c *Controller) Stop(message string) *WireError {
 		c.log("tun stopped: %s", message)
 	}
 	return nil
+}
+
+// Restart recreates the running core from the same host document.
+//
+// It exists for states sing-box cannot leave on its own. The known one is a
+// Windows resume: the core can come back with no default interface, its own
+// power listener only resets existing connections, and every new dial then
+// fails with "no route to internet" even though the adapter and process are
+// still alive. Reusing the host request keeps the host watchdog and ownership
+// semantics identical to a normal start; only the "already running" shortcut
+// is skipped.
+func (c *Controller) Restart(reason string) {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	c.restartLocked(reason)
+}
+
+// restartLocked is Restart without the lock, so the egress watchdog can reuse
+// it while holding opMu.
+func (c *Controller) restartLocked(reason string) {
+	if c.isClosing() {
+		return
+	}
+	st := c.Status()
+	if st.State != tunsup.StateRunning || c.core == nil || c.startConfig == "" {
+		return
+	}
+	if tunsup.ProcessState(st.HostPID) == tunsup.ProcessGone {
+		c.log("restart skipped: host %d is gone", st.HostPID)
+		return
+	}
+	c.log("restarting tun core: %s", reason)
+	if e := c.startLocked(c.startConfig, st.HostPID, true); e != nil {
+		// startLocked has already published the failed state. The host polls
+		// it and either retries or falls back to ordinary proxy mode.
+		c.log("restart failed: %s", e.Message)
+	}
+}
+
+// startEgressWatchdog (re)arms the periodic egress probe for the core that is
+// running now. Caller holds opMu.
+//
+// It is separate from startLocked's success path only so tests can start a
+// core without waiting for the schedule.
+func (c *Controller) startEgressWatchdog() {
+	c.healthMu.Lock()
+	if c.healthEnd != nil {
+		close(c.healthEnd)
+		c.healthEnd = nil
+	}
+	end := make(chan struct{})
+	c.healthEnd = end
+	c.healthFailures = 0
+	c.healthMu.Unlock()
+	go c.watchEgress(end)
+}
+
+// stopEgressWatchdog ends the probe loop. Caller holds opMu.
+func (c *Controller) stopEgressWatchdog() {
+	c.healthMu.Lock()
+	if c.healthEnd != nil {
+		close(c.healthEnd)
+		c.healthEnd = nil
+	}
+	c.healthFailures = 0
+	c.healthMu.Unlock()
+}
+
+// watchEgress probes the core's direct outbound on a fixed schedule and
+// restarts the core when the probe keeps failing while the physical network
+// is reachable.
+//
+// The failure it repairs is not a crashed core: the process and adapter stay
+// alive, but the core's own dials go back into the tunnel, so every request
+// and every DNS query times out until the core is restarted or the physical
+// interface is reconnected. Nothing in sing-box reports that state, and the
+// host cannot see it either — the service is the only component that both
+// runs the core and can ask it to fetch something.
+func (c *Controller) watchEgress(end chan struct{}) {
+	c.healthMu.Lock()
+	wait := c.healthInitialWait
+	period := c.healthPeriod
+	c.healthMu.Unlock()
+	if wait <= 0 {
+		wait = healthInitialDelay
+	}
+	if !sleepUntil(end, wait) {
+		return
+	}
+	if period <= 0 {
+		period = healthInterval
+	}
+	ticker := time.NewTicker(period)
+	defer ticker.Stop()
+	for {
+		c.checkEgress(end)
+		select {
+		case <-end:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// checkEgress performs one probe and restarts the core when the failure
+// threshold is reached. It never blocks a control request: it takes opMu only
+// for the restart itself.
+func (c *Controller) checkEgress(end chan struct{}) {
+	st := c.Status()
+	if st.State != tunsup.StateRunning {
+		return
+	}
+	c.healthMu.Lock()
+	probe := c.healthProbe
+	targets := c.healthTargets
+	proxyTargets := c.proxyHealthTargets
+	c.healthMu.Unlock()
+	if probe == nil {
+		return
+	}
+	// Which outbound decides health depends on what the document carries.
+	//
+	// With a proxy outbound, that is the one user traffic goes through: the
+	// 2026-11-29 incident kept a healthy direct outbound and DNS while every
+	// proxied stream failed, and a direct-only verdict would have called that
+	// tunnel healthy. A failing direct target alone is not a fault either —
+	// one unreachable mainland address must not tear down a working tunnel.
+	//
+	// Without a proxy outbound (direct mode) the direct outbound is all there
+	// is, so it decides.
+	//
+	// Only the decisive outbound is probed. Probing both would double the worst
+	// case to the whole 20 s period (each failed target costs the 4 s delay
+	// timeout), and the verdict of the ignored half never changes the outcome.
+	var err error
+	proxyDecides := false
+	if proxyProbe, ok := probe.(proxyEgressChecker); ok {
+		applies, proxyErr := proxyProbe.CheckProxy(proxyTargets)
+		if applies {
+			proxyDecides = true
+			err = proxyErr
+		}
+	}
+	if !proxyDecides {
+		err = probe.Check(targets)
+	}
+	if err == nil {
+		c.healthMu.Lock()
+		c.healthFailures = 0
+		c.healthMu.Unlock()
+		return
+	} else {
+		c.healthMu.Lock()
+		c.healthFailures++
+		failures := c.healthFailures
+		c.healthMu.Unlock()
+		if failures < healthFailureThreshold {
+			c.log("egress probe failed (%d/%d): %v", failures, healthFailureThreshold, err)
+			return
+		}
+		// A restart cannot fix a network that is down, and it would drop the
+		// connections that still work. The physical dial is the
+		// discriminator; without it every Wi-Fi dropout would look like a
+		// tunnel fault.
+		physical := c.physicalProbe
+		if physical != nil && !physical(st.Adapter) {
+			c.log("egress probe failed but the physical network is unreachable; not restarting")
+			return
+		}
+		c.log("egress probe failed %d times: %v", failures, err)
+		c.healthMu.Lock()
+		tooSoon := !c.healthRestartAt.IsZero() && time.Since(c.healthRestartAt) < healthRestartCooldown
+		if !tooSoon {
+			c.healthRestartAt = time.Now()
+			c.healthRestarts++
+		}
+		c.healthFailures = 0
+		c.healthMu.Unlock()
+		if tooSoon {
+			c.log("egress restart suppressed by cooldown")
+			return
+		}
+		select {
+		case <-end:
+			return
+		default:
+		}
+		// The restart below holds opMu for one start budget, so a Stop or a
+		// TUN toggle arriving mid-restart waits for it — the same blocking a
+		// manual Start would already cause. That trade-off is accepted: the
+		// restart must not race a concurrent stop.
+		c.opMu.Lock()
+		c.restartLocked("TUN 出站失效")
+		c.opMu.Unlock()
+	}
+}
+
+// sleepUntil waits for d or until the watchdog is stopped.
+func sleepUntil(end chan struct{}, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-end:
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// ScheduleResumeRecovery restarts the core after the machine wakes, once the
+// physical network is usable again.
+//
+// The delay is deliberate: starting sing-box before Wi-Fi/Ethernet has
+// reconnected would reproduce the very state this recovery exists to fix. A
+// second power notification while one recovery is already waiting is ignored.
+func (c *Controller) ScheduleResumeRecovery() {
+	if c.Status().State != tunsup.StateRunning {
+		return
+	}
+	c.resumeMu.Lock()
+	if !c.resumeLast.IsZero() && time.Since(c.resumeLast) < c.resumeCooldown {
+		c.resumeMu.Unlock()
+		return
+	}
+	c.resumeLast = time.Now()
+	c.resumeEpoch++
+	epoch := c.resumeEpoch
+	c.resumeMu.Unlock()
+
+	go c.recoverAfterResume(epoch)
+}
+
+func (c *Controller) recoverAfterResume(epoch int) {
+	st := c.Status()
+	if st.State != tunsup.StateRunning || c.isClosing() {
+		return
+	}
+	adapter := st.Adapter
+	pid := st.PID
+	deadline := time.Now().Add(c.resumeWait)
+	for !c.networkReady(adapter) {
+		if c.isClosing() || !c.resumeStillCurrent(epoch, pid) {
+			return
+		}
+		if time.Now().After(deadline) {
+			c.log("resume: physical default route did not return within %s; tunnel left running", c.resumeWait)
+			return
+		}
+		time.Sleep(c.resumePoll)
+	}
+	// Give DHCP/DNS a moment to settle; a core started against a half-up
+	// interface can miss its first interface notification for the same reason
+	// the resume did.
+	time.Sleep(c.resumeSettle)
+	if !c.resumeStillCurrent(epoch, pid) {
+		return
+	}
+	c.Restart("system resumed")
+}
+
+// resumeStillCurrent is false when a newer resume superseded this wait, or
+// when the user disabled/re-enabled TUN (which changes the core pid) while it
+// was waiting.
+func (c *Controller) resumeStillCurrent(epoch int, pid int) bool {
+	c.resumeMu.Lock()
+	current := c.resumeEpoch == epoch
+	c.resumeMu.Unlock()
+	if !current {
+		return false
+	}
+	st := c.Status()
+	return st.State == tunsup.StateRunning && st.PID == pid
 }
 
 // Shutdown stops the core and refuses further starts. Safe to call twice.
@@ -326,11 +669,16 @@ func (c *Controller) launch(stagedPath, adapter string, budget time.Duration) (*
 
 // stopCoreLocked kills the current core if any. Caller holds opMu.
 func (c *Controller) stopCoreLocked() {
+	c.stopEgressWatchdog()
 	if c.core != nil {
 		c.core.Stop(c.grace)
 		c.core = nil
 	}
 	c.configHash = ""
+	c.startConfig = ""
+	c.healthMu.Lock()
+	c.healthProbe = nil
+	c.healthMu.Unlock()
 }
 
 // watchHost stops the core when the owning host exits.

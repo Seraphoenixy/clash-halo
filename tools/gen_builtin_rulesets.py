@@ -1,8 +1,9 @@
 """Generate the built-in rule-set catalogue from Clash Verge Rev's live profile.
 
 Reads `clash-verge.yaml` from %APPDATA%, converts each `rule-providers` entry to
-the sing-box `inline` rule_set shape, and writes one Dart file with the payloads
-plus a small metadata table (tag, Chinese label, entry count, category).
+the sing-box `inline` rule_set shape, adds the curated `geosite-cn` suffixes from
+`data/cn_services.txt`, and writes one Dart file with the payloads plus a small
+metadata table (tag, Chinese label, entry count, category).
 
 Dev-time tool, run from the repo root:
 
@@ -13,6 +14,7 @@ import io
 import json
 import os
 import re
+import sys
 
 SRC = os.path.join(
     os.environ['APPDATA'],
@@ -20,10 +22,16 @@ SRC = os.path.join(
     'clash-verge.yaml',
 )
 OUT = 'packages/config/lib/src/builtin_rulesets.dart'
+# Supplemental set that the reference client does not ship. It is generated
+# together with the rest so the Dart side stays a single immutable catalogue.
+CN_SERVICES = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'data', 'cn_services.txt'
+)
 
 # Chinese labels for the tags Verge ships. Anything unknown keeps its tag, which
 # is honest rather than a guessed translation.
 LABELS = {
+    'geosite-cn': '中国大陆服务',
     'geosite-youtube': 'YouTube',
     'geosite-bilibili': '哔哩哔哩',
     'geosite-netflix': 'Netflix',
@@ -47,7 +55,15 @@ LABELS = {
 # Order matters: it is the match order in the generated document, and Verge's
 # order is the one with the observed behaviour. geosite-geolocation must come
 # before geoip-cn, or Chinese CDN domains would be captured by the IP rule.
+#
+# geosite-cn is first on purpose. A domain hit is authoritative and skips the
+# resolve round trip that the geoip rules need; it also keeps apple.com.cn,
+# icloud.cn and bilibili.com on the direct path instead of being swallowed by
+# the Apple or Bilibili proxy sets. geoip-cn still covers the long tail:
+# `_routeRules` emits `resolve` before it, so Fake-IP does not hide the real
+# address.
 ORDER = [
+    'geosite-cn',
     'geosite-youtube',
     'geosite-bilibili',
     'geosite-netflix',
@@ -93,6 +109,35 @@ def parse_providers():
     return prov
 
 
+def load_cn_services():
+    """Reads the curated China-service suffixes.
+
+    Comments and blank lines are ignored; duplicates are removed and the result
+    is sorted so a regenerated file does not depend on the order lines happen to
+    appear in. The `cn` TLD is in the list itself: every .cn host is a domestic
+    destination, which is what `geosite:cn` means in the reference clients.
+
+    Every entry must be a bare lowercase suffix (`[a-z0-9.-]`); anything else —
+    a stray `*`/`+.` prefix, an inline comment, whitespace or an IDN — fails the
+    run instead of quietly becoming a rule the shipped catalogue cannot express.
+    """
+    items = []
+    pattern = re.compile(r'^[a-z0-9.\-]+$')
+    with io.open(CN_SERVICES, encoding='utf-8') as f:
+        for number, line in enumerate(f, start=1):
+            value = line.strip()
+            if not value or value.startswith('#'):
+                continue
+            value = value.lower()
+            if not pattern.match(value):
+                sys.exit(
+                    'tools/data/cn_services.txt:%d: invalid suffix %r - '
+                    'expected [a-z0-9.-] only' % (number, value)
+                )
+            items.append(value)
+    return sorted(set(items))
+
+
 def to_rules(items, behavior):
     """Clash provider items -> sing-box rule payloads.
 
@@ -123,6 +168,13 @@ def to_rules(items, behavior):
 
 def main():
     prov = parse_providers()
+    cn = load_cn_services()
+    if not cn:
+        raise SystemExit(f'{CN_SERVICES} 没有任何域名')
+    prov['geosite-cn'] = {
+        'behavior': 'domain',
+        'items': ['+.' + value for value in cn],
+    }
     missing = [t for t in ORDER if t not in prov]
     if missing:
         raise SystemExit(f'参考配置缺少这些规则集: {missing}')
@@ -155,7 +207,7 @@ def main():
 /// rule-provider fetcher, and adding one would make routing depend on a network
 /// call at apply time — a failure mode where the proxy rules silently fall back
 /// to "everything through the proxy" is worse than shipping a fixed snapshot.
-/// The cost is size: the payloads total roughly 640 KB of JSON, which is why
+/// The cost is size: the payloads total roughly 650 KB of JSON, which is why
 /// they are stored as compact string literals and decoded once, not as nested
 /// Dart maps that the compiler would have to emit as thousands of instructions.
 library;

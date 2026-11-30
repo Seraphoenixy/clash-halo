@@ -37,7 +37,7 @@ kotlin {
 }
 
 dependencies {
-    // Built from the locked sing-box v1.14.4 source with the official
+    // Built from the pinned sing-box source with the official
     // build_libbox flags (arm64, androidapi 24) — see docs/验证记录.md. AGP 9
     // forbids local .aar file deps in library modules, so the AAR is unpacked:
     // libs/libbox.jar (bindings, compile time) + src/main/jniLibs/libbox.so

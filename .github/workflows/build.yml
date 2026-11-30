@@ -36,17 +36,17 @@ env:
   # 新版本能构建，否则 CI 会先于开发者发现不兼容。
   FLUTTER_VERSION: "3.47.9"
   GO_VERSION: "1.27.3"
-  # v1.14.4 官方 Android workflow 使用这个 Go 版本构建 gomobile 绑定。gomobile
+  # v1.14.6 官方 workflow 使用这个 Go 版本构建 gomobile 绑定。gomobile
   # 紧贴 Go 内部实现，不能让 Android 产物跟随 Windows 宿主的升级而漂移。
-  LIBBOX_GO_VERSION: "1.26.10"
+  LIBBOX_GO_VERSION: "1.26.11"
   # sing-box 的版本与 digest 来自官方 release：
-  #   https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.4
+  #   https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.6
   # digest 不是可选项：这个二进制会被安装包分发，也会由提权助手执行。
-  SING_BOX_VERSION: "1.14.4"
-  SING_BOX_ZIP_SHA256: "99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df"
+  SING_BOX_VERSION: "1.14.6"
+  SING_BOX_ZIP_SHA256: "c298c9c295d320ac838aa284a36121cd6f1450feb6768b56fa4ed59f0d24517b"
   # Android 的 libbox 从同一个 sing-box tag 构建。提交哈希比移动 tag 更适合
   # 作为 CI 缓存键，也把真正参与编译的源码钉死到一个 commit。
-  SING_BOX_COMMIT: "c005f35300ce76427dc285481ec5695f5b179cd2"
+  SING_BOX_COMMIT: "a713aee3058f97f3facc98e85244a3e73c82dca1"
   ANDROID_NDK_VERSION: "28.2.13676358"
 
 jobs:
@@ -354,7 +354,7 @@ jobs:
           rm -rf "$source_dir"
           git init "$source_dir"
           git -C "$source_dir" remote add origin https://github.com/SagerNet/sing-box.git
-          git -C "$source_dir" fetch --depth=1 origin "$SING_BOX_COMMIT"
+          git -C "$source_dir" fetch --depth=1 origin "refs/tags/v$SING_BOX_VERSION:refs/tags/v$SING_BOX_VERSION"
           git -C "$source_dir" checkout --detach FETCH_HEAD
           test "$(git -C "$source_dir" rev-parse HEAD)" = "$SING_BOX_COMMIT"
 
@@ -457,14 +457,76 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      # draft，不是直接公布：安装包没有签名，而本机实测过签名缺失会让 SmartScreen
-      # 与 UAC 都显示「未知发布者」（docs/发布与签名.md）。先起草、人工确认后再发布。
-      - name: Create draft release
+      - name: Verify release asset inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          windows_assets=(release-assets/ClashHalo-windows-setup-*.exe)
+          android_assets=(release-assets/ClashHalo-android-*.apk)
+          sha256_assets=(release-assets/*.sha256)
+          all_assets=(release-assets/*)
+
+          [[ ${#windows_assets[@]} -eq 1 ]] || {
+            echo "应恰好有一个 Windows EXE，实际 ${#windows_assets[@]} 个" >&2
+            exit 1
+          }
+          [[ ${#android_assets[@]} -eq 1 ]] || {
+            echo "应恰好有一个 Android APK，实际 ${#android_assets[@]} 个" >&2
+            exit 1
+          }
+          [[ ${#sha256_assets[@]} -eq 1 ]] || {
+            echo "应恰好有一个 APK SHA-256 辅助文件，实际 ${#sha256_assets[@]} 个" >&2
+            exit 1
+          }
+          [[ ${#all_assets[@]} -eq 3 ]] || {
+            echo "release-assets 中存在未预期的文件（应为 1 EXE、1 APK、1 SHA-256）:" >&2
+            printf '  %s\n' "${all_assets[@]}" >&2
+            exit 1
+          }
+
+      - name: Create or update release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG_NAME" release-assets/* \
-            --title "Clash Halo $TAG_NAME" \
-            --generate-notes \
-            --draft
+          set -euo pipefail
+
+          windows_assets=(release-assets/ClashHalo-windows-setup-*.exe)
+          android_assets=(release-assets/ClashHalo-android-*.apk)
+          if [[ ${#windows_assets[@]} -ne 1 || ${#android_assets[@]} -ne 1 ]]; then
+            echo "Release 必须各自恰好包含一个 Windows EXE 和一个 Android APK" >&2
+            printf 'Windows: %s\nAndroid: %s\n' \
+              "${windows_assets[*]}" "${android_assets[*]}" >&2
+            exit 1
+          fi
+
+          # 只将两个可执行产物传上去。APK 的 .sha256 是 artifact 里的辅助文件，
+          # 不应显示成与安装包并列的 Release asset。
+          binaries=("${windows_assets[0]}" "${android_assets[0]}")
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "${binaries[@]}" --clobber
+            # 已存在的 release 可能残留上一次运行上传的旧版本 asset：文件名
+            # 含版本号，--clobber 只覆盖同名文件。上传后清点一次，保留本次
+            # 两个产物，其余删除；清理失败只记录，不阻断发布。
+            keep_names=("${windows_assets[0]##*/}" "${android_assets[0]##*/}")
+            while IFS=$'\t' read -r asset_id asset_name; do
+              stale=true
+              for name in "${keep_names[@]}"; do
+                [[ "$asset_name" == "$name" ]] && stale=false
+              done
+              if [[ "$stale" == true ]]; then
+                gh api -X DELETE \
+                  "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" \
+                  || echo "清理旧 asset 失败（不阻断）：$asset_name" >&2
+              fi
+            done < <(gh release view "$TAG_NAME" --json assets \
+              --jq '.assets[] | [(.id | tostring), .name] | @tsv')
+          else
+            # 首次创建仍保留人工检查机会。Windows 安装包尚未配置发布签名，
+            # 因此不能在这个阶段自动公开。
+            gh release create "$TAG_NAME" "${binaries[@]}" \
+              --title "Clash Halo $TAG_NAME" \
+              --generate-notes \
+              --draft
+          fi

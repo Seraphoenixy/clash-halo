@@ -8,7 +8,7 @@
 /// rule-provider fetcher, and adding one would make routing depend on a network
 /// call at apply time — a failure mode where the proxy rules silently fall back
 /// to "everything through the proxy" is worse than shipping a fixed snapshot.
-/// The cost is size: the payloads total roughly 640 KB of JSON, which is why
+/// The cost is size: the payloads total roughly 650 KB of JSON, which is why
 /// they are stored as compact string literals and decoded once, not as nested
 /// Dart maps that the compiler would have to emit as thousands of instructions.
 library;
@@ -47,6 +47,14 @@ class BuiltinRuleSet {
 
 /// Every built-in rule set, in match order.
 const List<BuiltinRuleSet> builtinRuleSets = [
+  BuiltinRuleSet(
+    tag: 'geosite-cn',
+    label: '中国大陆服务',
+    kind: 'domain',
+    entryCount: 225,
+    payloadJson:
+        r'''[{"domain_suffix":["126.com","126.net","163.com","163yun.com","1688.com","17173.com","360.com","360buy.com","360buyimg.com","360safe.com","51job.com","58.com","71.am","95516.com","alibaba-inc.com","alibaba.com","alibabacloud.com","alibabagroup.com","alicdn.com","aliimg.com","alimama.com","alipan.com","alipay.com","alipayobjects.com","aliyun.com","aliyuncdn.com","aliyuncs.com","aliyundrive.com","amap.com","amemv.com","anjuke.com","antgroup.com","autonavi.com","b23.tv","baidu.com","baidubce.com","baiducontent.com","baidupcs.com","baifubao.com","bcebos.com","bdimg.com","bdstatic.com","biliapi.net","bilibili.com","biligame.com","biligame.net","bilivideo.com","bitauto.com","bosszhipin.com","bytedance.com","bytedance.net","bytedns.net","bytednsdoc.com","bytegoofy.com","byteimg.com","cainiao.com","cctv.com","changdunovel.com","chenzhongtech.com","chinamobile.com","chinatelecom.com","chinaunicom.com","cn","coloros.com","ctrip.com","dangdang.com","dianping.com","didichuxing.com","didiglobal.com","didiyun.com","dingtalk.com","dnspod.com","dongchedi.com","douban.com","doubanio.com","douyin.com","douyincdn.com","douyinpay.com","douyinpic.com","douyinvod.com","douyu.com","duokan.com","ele.me","elemecdn.com","fang.com","fanqienovel.com","feishu.net","fliggy.com","gifshow.com","gtimg.com","hao123.com","haosou.com","harmonyos.com","hdslb.com","hdslb.org","heytap.com","heytapmobi.com","hichina.com","hicloud.com","hihonor.com","hihonorcdn.com","honor.com","huawei.com","huaweicloud.com","huaweistatic.com","huya.com","hwcdn.net","iesdouyin.com","ifeng.com","iflytek.com","iqiyi.com","ixigua.com","ixiguavideo.com","jd.com","jdcloud.com","jdpay.com","jianying.com","jingdong.com","ke.com","kingsoft.com","ksyun.com","kuaishou.com","kuaishouzt.com","kugou.com","kwaicdn.com","kwimgs.com","lianjia.com","liepin.com","lofter.com","ly.com","maoyan.com","meituan.com","meituan.net","mgtv.com","mi-img.com","mi.com","migu.com","mipay.com","miui.com","mmstat.com","myqcloud.com","netease.com","netease.im","neteasegames.com","oneplus.com","oppo.com","oppomobile.com","pddpic.com","pinduoduo.com","pstatp.com","qcloud.com","qcloudcdn.com","qcloudimg.com","qhimg.com","qhres.com","qiku.com","qingcloud.com","qiniu.com","qiniucdn.com","qiyi.com","qq.com","qqmusic.com","qunar.com","realme.com","sankuai.com","servicewechat.com","sf-express.com","sina.com","sinaapp.com","snssdk.com","sogou.com","sogoucdn.com","sohu.com","sohucs.com","suning.com","taobao.com","taobaocdn.com","tencent-cloud.com","tencent.com","tencentcloud.com","tencentcs.com","tencentmusic.com","tmall.com","toutiao.com","toutiaoimg.com","tudou.com","tuniu.com","unionpay.com","vip.com","vipstatic.com","vivo.com","vivoglobal.com","vlabvod.com","vmall.com","volccdn.com","volcengine.com","volces.com","wechat.com","wegame.com","weibo.com","weixin.com","weixinbridge.com","weiyun.com","wps.com","wukong.com","xhscdn.com","xiaohongshu.com","xiaojukeji.com","xiaomi.com","xiaomi.net","xiaomiyoupin.com","ximalaya.com","xinhuanet.com","xmcdn.com","yangkeduo.com","yeah.net","yiche.com","youdao.com","youku.com","yximgs.com","yy.com","zhaopin.com","zhihu.com","zhimg.com","zhipin.com"]}]''',
+  ),
   BuiltinRuleSet(
     tag: 'geosite-youtube',
     label: 'YouTube',

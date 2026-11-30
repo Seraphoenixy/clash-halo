@@ -185,11 +185,16 @@ type serviceHandler struct {
 func (h *serviceHandler) Execute(args []string, r <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
 	go h.srv.Serve()
-	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPowerEvent}
 	for req := range r {
 		switch req.Cmd {
 		case svc.Interrogate:
 			status <- req.CurrentStatus
+		case svc.PowerEvent:
+			if tunservice.IsResumePowerEvent(req.EventType) {
+				h.log("system resume reported; checking whether the tunnel must be re-established")
+				h.ctl.ScheduleResumeRecovery()
+			}
 		case svc.Stop, svc.Shutdown:
 			status <- svc.Status{State: svc.StopPending}
 			h.log("service stop requested")

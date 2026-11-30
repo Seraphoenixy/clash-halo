@@ -32,9 +32,15 @@ const (
 var coreRuntimeFiles = []string{cronetDLLName}
 
 // CoreRuntimeVersion identifies the protected TUN runtime: version 1 added
-// the companion DLL, and version 2 adds recovery from an invalid Wintun device.
-// The host uses it to refresh an older installation even if the core matches.
-const CoreRuntimeVersion = 2
+// the companion DLL, version 2 adds recovery from an invalid Wintun device,
+// version 3 restarts the core after a system resume, version 4 adds the
+// periodic egress probe that restarts a core whose outbound traffic is being
+// routed back into the tunnel, and version 5 makes that probe cover the node's
+// own outbound — a direct outbound that still answers does not prove proxied
+// traffic flows. The host uses it to refresh an older installation even if the
+// core matches, which is the only way a service-only fix reaches machines that
+// already installed it.
+const CoreRuntimeVersion = 5
 
 // stageCoreRuntime copies the core's companion files into the protected
 // directory, replacing older copies so an upgrade cannot pair a new core with a

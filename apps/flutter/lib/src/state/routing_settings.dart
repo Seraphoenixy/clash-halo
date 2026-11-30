@@ -140,7 +140,15 @@ class RoutingSettings {
       justSeededDefaults = true;
       return seeded;
     }
-    return _rules(raw);
+    final stored = _rules(raw);
+    // A rule added to the shipped defaults reaches existing installations only
+    // when the stored list is still exactly the previous seed. Any edit,
+    // reorder, disable or deletion is the user's decision and returns null.
+    final upgraded = upgradeSeededRules(stored);
+    if (upgraded == null) return stored;
+    repo.setRaw(_kRules, jsonEncode([for (final r in upgraded) r.toJson()]));
+    justSeededDefaults = true;
+    return upgraded;
   }
 
   /// Whether the most recent [load] created the default rule list.

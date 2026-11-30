@@ -62,8 +62,8 @@ Map<String, Object?> _route(ConfigBuildResult result) =>
 
 void main() {
   group('built-in rule set catalogue', () {
-    test('carries the reference client\'s sets and entry counts', () {
-      expect(builtinRuleSets, hasLength(18));
+    test('carries the reference and supplemental sets and entry counts', () {
+      expect(builtinRuleSets, hasLength(19));
       expect(builtinRuleSetEntryTotal, greaterThan(30000));
       // The two big ones are the reason inline embedding is worth measuring.
       expect(builtinRuleSetByTag('geoip-cn')!.entryCount, greaterThan(9000));
@@ -75,6 +75,30 @@ void main() {
         expect(set.label, isNotEmpty);
         expect(set.kind, anyOf('domain', 'ip'));
         expect(set.entryCount, greaterThan(0));
+      }
+    });
+
+    test('the China-service set carries the providers named in the catalogue',
+        () {
+      final set = builtinRuleSetByTag('geosite-cn')!;
+      expect(set.kind, 'domain');
+      final suffixes = {
+        for (final rule in decodeRuleSetPayload(set))
+          ...(rule['domain_suffix'] as List).cast<String>(),
+      };
+      for (final domain in [
+        'qq.com',
+        'weixin.com',
+        'tencentcloud.com',
+        'alibaba.com',
+        'taobao.com',
+        'aliyun.com',
+        'bytedance.com',
+        'douyin.com',
+        'toutiao.com',
+        'cn',
+      ]) {
+        expect(suffixes, contains(domain), reason: domain);
       }
     });
 

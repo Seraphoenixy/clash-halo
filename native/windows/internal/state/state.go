@@ -73,19 +73,19 @@ type SystemProxy struct {
 
 // Snapshot mirrors RuntimeSnapshot in Dart. Field names must match exactly.
 type Snapshot struct {
-	StateVersion       int64       `json:"stateVersion"`
-	CoreState          CoreState   `json:"coreState"`
-	CorePID            int         `json:"corePid"`
-	CoreRestarts       int         `json:"coreRestarts"`
-	ActiveNodeID       string      `json:"activeNodeId"`
-	ActiveNodeName     string      `json:"activeNodeName"`
-	Mode               ProxyMode   `json:"mode"`
-	ConfigVersion      int         `json:"configVersion"`
-	ConfigHash         string      `json:"configHash"`
-	SystemProxy        SystemProxy `json:"systemProxy"`
-	TunState           TunState    `json:"tunState"`
-	TunSupported       bool        `json:"tunSupported"`
-	TunMessage         string      `json:"tunMessage"`
+	StateVersion   int64       `json:"stateVersion"`
+	CoreState      CoreState   `json:"coreState"`
+	CorePID        int         `json:"corePid"`
+	CoreRestarts   int         `json:"coreRestarts"`
+	ActiveNodeID   string      `json:"activeNodeId"`
+	ActiveNodeName string      `json:"activeNodeName"`
+	Mode           ProxyMode   `json:"mode"`
+	ConfigVersion  int         `json:"configVersion"`
+	ConfigHash     string      `json:"configHash"`
+	SystemProxy    SystemProxy `json:"systemProxy"`
+	TunState       TunState    `json:"tunState"`
+	TunSupported   bool        `json:"tunSupported"`
+	TunMessage     string      `json:"tunMessage"`
 	// TunPID is the elevated sing-box process, which is *not* CorePID: the two
 	// cores are mutually exclusive and owned by different supervisors.
 	TunPID int `json:"tunPid"`
@@ -96,7 +96,7 @@ type Snapshot struct {
 	// Reporting true without a real token check would be the exact false
 	// claim the plan forbids, so only the elevated service may set it.
 	TunElevated bool `json:"tunElevated"`
-	AutoLaunch         bool        `json:"autoLaunch"`
+	AutoLaunch  bool `json:"autoLaunch"`
 	// CoreWanted records the user's *intent* about the core, which is a
 	// different fact from whether a core process happens to be alive.
 	//
@@ -106,24 +106,24 @@ type Snapshot struct {
 	// answer "should we start it again?", so every launch began with the core
 	// off and the user had to press start — again — for a node they had already
 	// applied. This field survives the restart and carries that intent.
-	CoreWanted bool `json:"coreWanted"`
-	HostVersion        string      `json:"hostVersion"`
-	CoreVersion        string      `json:"coreVersion"`
-	SingboxPath        string      `json:"singboxPath"`
-	LastErrorCode      string      `json:"lastErrorCode"`
-	LastErrorMsg       string      `json:"lastErrorMsg"`
-	LogBytes           int64       `json:"logBytes"`
-	UpdatedAtMs        int64       `json:"updatedAtMs"`
-	SubscriptionRun    bool        `json:"subscriptionRunnerActive"`
-	SpeedTestRunning   bool        `json:"speedTestRunning"`
+	CoreWanted       bool   `json:"coreWanted"`
+	HostVersion      string `json:"hostVersion"`
+	CoreVersion      string `json:"coreVersion"`
+	SingboxPath      string `json:"singboxPath"`
+	LastErrorCode    string `json:"lastErrorCode"`
+	LastErrorMsg     string `json:"lastErrorMsg"`
+	LogBytes         int64  `json:"logBytes"`
+	UpdatedAtMs      int64  `json:"updatedAtMs"`
+	SubscriptionRun  bool   `json:"subscriptionRunnerActive"`
+	SpeedTestRunning bool   `json:"speedTestRunning"`
 }
 
 // Store owns the snapshot and its persistence.
 type Store struct {
-	mu       sync.RWMutex
-	snap     Snapshot
-	path     string
-	version  int64
+	mu        sync.RWMutex
+	snap      Snapshot
+	path      string
+	version   int64
 	listeners []func(Snapshot)
 }
 
@@ -136,16 +136,16 @@ func Open(path string, hostVersion string, singboxPath string) (*Store, error) {
 	s := &Store{
 		path: path,
 		snap: Snapshot{
-			StateVersion:    1,
-			CoreState:       CoreStopped,
-			Mode:            ModeRule,
-			TunState:        TunDisabled,
-			TunSupported:    false,
-			TunMessage:      "",
-			HostVersion:     hostVersion,
-			SingboxPath:     singboxPath,
-			AutoLaunch:      false,
-			UpdatedAtMs:     time.Now().UnixMilli(),
+			StateVersion: 1,
+			CoreState:    CoreStopped,
+			Mode:         ModeRule,
+			TunState:     TunDisabled,
+			TunSupported: false,
+			TunMessage:   "",
+			HostVersion:  hostVersion,
+			SingboxPath:  singboxPath,
+			AutoLaunch:   false,
+			UpdatedAtMs:  time.Now().UnixMilli(),
 		},
 		version: 1,
 	}
@@ -210,9 +210,24 @@ func (s *Store) load() error {
 		!hasKey(b, "coreWanted") {
 		loaded.CoreWanted = true
 	}
-	// Same for TUN: a service-owned core does not survive a host restart.
+	// Same for TUN: a service-owned core does not survive a host restart, so
+	// the state is reset. The PID, adapter and elevated flag described that
+	// dead process and are cleared with it — a snapshot saying "disabled" while
+	// still carrying a live PID made the UI show a process that no longer
+	// exists.
 	if loaded.TunState == TunEnabled || loaded.TunState == TunPending {
 		loaded.TunState = TunDisabled
+	}
+	loaded.TunPID = 0
+	loaded.TunAdapter = ""
+	loaded.TunElevated = false
+	// A disabled tunnel has no message: `endTunLocked` writes "" for a normal
+	// stop, and only the unsupported and failed states carry an explanation.
+	// Keying off the state rather than only the enabled→disabled transition
+	// also repairs a snapshot an earlier build already wrote as disabled with
+	// the old "TUN 已启用" text still attached.
+	if loaded.TunState == TunDisabled {
+		loaded.TunMessage = ""
 	}
 	s.snap = loaded
 	s.version = loaded.StateVersion

@@ -141,12 +141,107 @@ void main() {
       expect(dns['rules'], [
         {'domain': ['proxy.example.com'], 'server': 'local'},
         {'ip_version': 6, 'action': 'predefined', 'rcode': 'NOERROR'},
+        {'domain_suffix': ['localhost', 'local'], 'server': 'local'},
+        {'domain_regex': [r'^localhost\.'], 'server': 'local'},
         {'query_type': ['A'], 'server': 'fakeip'},
       ]);
       expect(
         (document['experimental'] as Map)['cache_file'],
         {'enabled': true, 'path': 'halo-cache.db', 'store_fakeip': true},
       );
+    });
+
+    test('loopback DNS rules do not depend on the geosite-private rule', () {
+      List<Map<String, Object?>> dnsRules(List<RoutingRule> rules) {
+        final result = buildConfig(
+          ConfigRequest(
+            node: _node(ProxyProtocol.socks, server: 'proxy.example.com'),
+            dns: const DnsSettings(fakeAddress: true),
+            rules: rules,
+          ),
+          CoreCapabilities.singbox114,
+        );
+        expect(result.ok, isTrue);
+        return ((result.config!.document['dns'] as Map)['rules'] as List)
+            .cast<Map<String, Object?>>();
+      }
+
+      const privateRule = RoutingRule(
+        id: 'geosite-private',
+        kind: RuleKind.ruleSet,
+        value: 'geosite-private',
+        action: RuleAction.direct,
+      );
+
+      // The loopback rules are emitted even when the user deleted every
+      // rule: without them, Fake-IP would answer `localhost.*` and `*.local`
+      // with a synthetic address and the client would dial the tunnel instead
+      // of loopback. Rule-set based rules must stay absent, though — rule
+      // mode is the only mode whose document carries `route.rule_set`.
+      final withoutPrivate = dnsRules(const []);
+      final staticRules = withoutPrivate
+          .where((rule) =>
+              rule.containsKey('domain_suffix') ||
+              rule.containsKey('domain_regex'))
+          .toList();
+      expect(staticRules, hasLength(2));
+      expect(staticRules.any((rule) =>
+          rule['domain_suffix'] != null &&
+          rule['server'] == 'local'), isTrue);
+      expect(staticRules.any((rule) =>
+          rule['domain_regex'] != null &&
+          rule['server'] == 'local'), isTrue);
+      expect(
+        withoutPrivate.where((rule) => rule.containsKey('rule_set')),
+        isEmpty,
+      );
+
+      // With the private rule enabled the set also resolves locally, so
+      // router names and other reserved hosts keep their real addresses.
+      final withPrivate = dnsRules(const [privateRule]);
+      expect(
+        withPrivate.singleWhere((rule) => rule.containsKey('rule_set')),
+        {'rule_set': ['geosite-private'], 'server': 'local'},
+      );
+    });
+
+    test('the direct resolver upgrades a bare IPv4 and keeps other forms', () {
+      Map<String, Object?> local(String directServer) {
+        final result = buildConfig(
+          ConfigRequest(
+            node: _node(ProxyProtocol.socks, server: '1.2.3.4', port: 1080),
+            dns: DnsSettings(directServer: directServer),
+          ),
+          CoreCapabilities.singbox114,
+        );
+        return ((result.config!.document['dns'] as Map)['servers'] as List)
+            .elementAt(1) as Map<String, Object?>;
+      }
+
+      // A bare IPv4 is upgraded to the same resolver's DoH endpoint: under
+      // TUN with strict_route, a UDP query sent from the physical adapter is
+      // the first thing dropped when the interface reconnects, while DoH over
+      // TCP survives that path.
+      expect(local('223.5.5.5'), {
+        'type': 'https',
+        'tag': 'local',
+        'server': '223.5.5.5',
+        'path': '/dns-query',
+      });
+      // A URL is kept as written, including port and custom path.
+      expect(local('https://[2001:db8::1]:8443/custom'), {
+        'type': 'https',
+        'tag': 'local',
+        'server': '2001:db8::1',
+        'server_port': 8443,
+        'path': '/custom',
+      });
+      // A bare hostname is kept as written and stays plain UDP.
+      expect(local('dns.example.com'), {
+        'type': 'udp',
+        'tag': 'local',
+        'server': 'dns.example.com',
+      });
     });
 
     test('emits a single active proxy outbound and system tags', () {
@@ -547,7 +642,9 @@ void main() {
 
         final request = await client.getUrl(Uri.parse(
           'http://127.0.0.1:$clashApiPort/dns/query'
-          '?name=halo-fakeip-check.example&type=A',
+          // Not a `.example`/`.test` name: the private DNS rule matches those
+          // reserved suffixes, so they resolve locally instead of to Fake-IP.
+          '?name=halo-fakeip-check.invalidtld&type=A',
         ));
         final response = await request.close();
         final body = await utf8.decoder.bind(response).join();
@@ -555,6 +652,23 @@ void main() {
         final payload = jsonDecode(body) as Map<String, Object?>;
         final answer = (payload['Answer'] as List).single as Map;
         expect(answer['data'], startsWith('198.18.'));
+
+        // A loopback name must not be answered with a synthetic address: the
+        // client dials the returned address on a local port, so 198.18.x.x
+        // sends it into the tunnel instead of to 127.0.0.1.
+        final loopback = await client.getUrl(Uri.parse(
+          'http://127.0.0.1:$clashApiPort/dns/query'
+          '?name=localhost.weixin.qq.com&type=A',
+        ));
+        final loopbackResponse = await loopback.close();
+        final loopbackBody =
+            await utf8.decoder.bind(loopbackResponse).join();
+        expect(loopbackResponse.statusCode, 200, reason: loopbackBody);
+        final loopbackPayload =
+            jsonDecode(loopbackBody) as Map<String, Object?>;
+        final loopbackAnswer =
+            (loopbackPayload['Answer'] as List).single as Map;
+        expect(loopbackAnswer['data'], '127.0.0.1');
       } finally {
         client.close(force: true);
         process.kill();
@@ -635,6 +749,44 @@ void main() {
           process.kill();
           await Future.wait([exited, stdoutDone, stderrDone]);
         }
+      }
+    });
+
+    test('default rules do not name rule sets in modes that carry none',
+        () async {
+      if (!_singbox.existsSync()) return;
+      final dir = Directory.systemTemp.createTempSync('halo-cfg-global-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // Global mode still runs the DNS module, but emits no `route.rule_set`.
+      // A DNS rule naming `geosite-private` there made the core abort with
+      // `initialize dns router: dns rule[2]: rule-set not found`, so the proxy
+      // never came up at all.
+      for (final mode in [RouteMode.global, RouteMode.direct]) {
+        final result = buildConfig(
+          ConfigRequest(
+            node: candidates()['trojan']!,
+            mode: mode,
+            dns: const DnsSettings(fakeAddress: true),
+            rules: defaultRules(),
+            ports: InboundPorts(
+              mixed: await _freePort(),
+              enableClashApi: false,
+            ),
+          ),
+          CoreCapabilities.singbox114,
+        );
+        expect(result.ok, isTrue, reason: mode.wire);
+        final document = result.config!.document;
+        expect(
+          (document['route'] as Map)['rule_set'],
+          isNull,
+          reason: '${mode.wire} must not declare rule sets',
+        );
+        final file = File('${dir.path}/${mode.name}.json');
+        file.writeAsStringSync(jsonEncode(document));
+        final check = Process.runSync(_singbox.path, ['check', '-c', file.path]);
+        expect(check.exitCode, 0,
+            reason: '${mode.wire}: ${check.stdout}${check.stderr}');
       }
     });
   });

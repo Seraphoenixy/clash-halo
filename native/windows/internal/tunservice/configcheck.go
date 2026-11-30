@@ -130,11 +130,60 @@ type tunProbe struct {
 	Log struct {
 		Output string `json:"output"`
 	} `json:"log"`
+	Outbounds []struct {
+		Type string `json:"type"`
+		Tag  string `json:"tag"`
+	} `json:"outbounds"`
 	Experimental struct {
 		ClashAPI struct {
 			ExternalController string `json:"external_controller"`
+			Secret             string `json:"secret"`
 		} `json:"clash_api"`
 	} `json:"experimental"`
+}
+
+// clashController reads the loopback controller endpoint and its optional
+// secret from a config document.
+//
+// The egress watchdog needs them to ask the core to perform a fetch on its
+// own behalf. An empty endpoint means the core has no control interface; the
+// watchdog then reports that it cannot verify egress instead of pretending
+// the tunnel is healthy.
+func clashController(raw []byte) (endpoint, secret string) {
+	var probe tunProbe
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return "", ""
+	}
+	return strings.TrimSpace(probe.Experimental.ClashAPI.ExternalController),
+		probe.Experimental.ClashAPI.Secret
+}
+
+// proxyOutboundTag names the outbound that carries proxied traffic.
+//
+// The generator always emits the selected node as `proxy`; a document without
+// it (direct mode, or a hand-written config) has nothing to probe, and the
+// watchdog then keeps its direct-only behaviour instead of probing a tag the
+// core would reject with 404.
+//
+// Limitation: for a hand-written document whose proxy traffic goes through a
+// `selector`, the selected member is runtime state the tag list cannot see,
+// so the first non-builtin outbound is probed and may not be the node the
+// selector currently points at. Generated documents are unaffected.
+func proxyOutboundTag(raw []byte) string {
+	var probe tunProbe
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return ""
+	}
+	for _, outbound := range probe.Outbounds {
+		switch outbound.Type {
+		case "block", "direct", "dns", "selector", "urltest":
+			continue
+		}
+		if strings.TrimSpace(outbound.Tag) != "" {
+			return strings.TrimSpace(outbound.Tag)
+		}
+	}
+	return ""
 }
 
 // CheckConfigForTun validates a candidate config and returns the adapter name

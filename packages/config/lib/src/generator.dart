@@ -285,6 +285,25 @@ ConfigBuildResult buildConfig(ConfigRequest request, CoreCapabilities caps) {
       // system resolvers retry a refused query.
       if (!request.dns.ipv6)
         {'ip_version': 6, 'action': 'predefined', 'rcode': 'NOERROR'},
+      // Loopback names must not be given a synthetic address. Fake-IP would
+      // turn `localhost.weixin.qq.com` — which DNS answers with 127.0.0.1 for
+      // a WeChat client's local ports — into 198.18.x.x, and the client would
+      // then dial the loopback port on an address the tunnel owns; mDNS names
+      // break local discovery the same way. Two static rules cover the two
+      // shapes and survive edits to the rule list: `localhost.*` puts the
+      // reserved label first, which `domain_suffix` cannot express because it
+      // matches the last labels, while bare `localhost` and `*.local` are
+      // plain suffixes.
+      if (request.dns.fakeAddress)
+        {'domain_suffix': ['localhost', 'local'], 'server': 'local'},
+      if (request.dns.fakeAddress)
+        {'domain_regex': [r'^localhost\.'], 'server': 'local'},
+      // The private set also carries router names and other reserved hosts.
+      // Gated on the user's rule list: only rule mode carries `route.rule_set`,
+      // and a DNS rule naming a set the document does not carry aborts the
+      // core at startup (see [_hasRuleSet]).
+      if (request.dns.fakeAddress && _hasRuleSet(request, 'geosite-private'))
+        {'rule_set': ['geosite-private'], 'server': 'local'},
       // Return a synthetic address immediately instead of waiting for the
       // proxied DoH round trip on every uncached domain. The route restores
       // this address to the original domain before applying its rules.
@@ -303,7 +322,7 @@ ConfigBuildResult buildConfig(ConfigRequest request, CoreCapabilities caps) {
         // `sing-box check`, so the config validated and then the core aborted
         // on startup — every generated config failed to run. This resolver is
         // kept on the direct path by the ip rule in [_routeRules] instead.
-        _dnsServer(tag: 'local', url: request.dns.directServer),
+        _dnsServer(tag: 'local', url: _directResolverUrl(request.dns.directServer)),
         if (request.dns.fakeAddress)
           {
             'type': 'fakeip',
@@ -376,17 +395,16 @@ List<Map<String, Object?>> _ruleSetsFor(ConfigRequest request) {
 
 List<Map<String, Object?>> _routeRules(ConfigRequest request) {
   final rules = <Map<String, Object?>>[];
-  // The local resolver carries no detour (see buildConfig), so its own traffic
-  // must be pinned to the direct outbound by destination. Routing it through
-  // the proxy would make the proxy resolve its own server name.
-  if (request.dns.enabled) {
-    final resolver = _ipv4(request.dns.directServer);
-    if (resolver != null) {
-      rules.add({
-        'ip_cidr': ['$resolver/32'],
-        'outbound': 'direct',
-      });
-    }
+  // The resolver is addressed by IP in the document, whether the user wrote a
+  // bare IP (upgraded to DoH) or a URL. Without this rule the tunnel's own
+  // `resolve` action would query the resolver through the proxy, which is the
+  // dependency cycle the direct rule exists to break.
+  final resolverHost = _resolverHost(request.dns.directServer);
+  if (resolverHost != null) {
+    rules.add({
+      'ip_cidr': ['$resolverHost/32'],
+      'outbound': 'direct',
+    });
   }
   // A LAN allowlist is an explicit bypass, so it also applies in global mode.
   // Keeping it before sniff avoids a needless 100ms wait for local traffic.
@@ -434,7 +452,40 @@ bool _needsResolvedDestination(RoutingRule rule) =>
     rule.kind == RuleKind.ipCidr ||
     (rule.kind == RuleKind.ruleSet && rule.value.trim().startsWith('geoip-'));
 
-const Map<String, Object?> _resolveRule = {'action': 'resolve'};
+/// Whether an enabled rule references the built-in set [tag].
+///
+/// DNS rules are written from the same request as route rules, and a DNS rule
+/// that names a set the document does not carry is rejected by the core at
+/// startup. The check is therefore against the request, not the catalogue.
+///
+/// Only rule mode emits `route.rule_set` (see [_ruleSetsFor]); global and direct
+/// mode carry no sets, so a DNS rule naming one there would abort the core with
+/// `rule-set not found` before it could serve a single connection.
+bool _hasRuleSet(ConfigRequest request, String tag) {
+  if (request.mode != RouteMode.rule) return false;
+  for (final rule in request.rules) {
+    if (rule.enabled &&
+        rule.kind == RuleKind.ruleSet &&
+        rule.value.trim() == tag) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// The `resolve` action that precedes a rule needing a real destination.
+///
+/// Without an explicit `server`, `resolve` selects a resolver through the DNS
+/// routing rules — and the Fake-IP rule matches every A query, so it hands back
+/// the synthetic address. The following `geoip-*` rule then compares
+/// `198.18.x.x` against the mainland table and never matches, which sends
+/// domains that are not in any `geosite-*` set to `route.final` (proxy) even
+/// though their real addresses are in China. Naming the direct resolver makes
+/// `resolve` return the real addresses, which is what the IP rule is for.
+const Map<String, Object?> _resolveRule = {
+  'action': 'resolve',
+  'server': 'local',
+};
 
 const Map<String, Object?> _sniffRule = {
   'action': 'sniff',
@@ -454,6 +505,35 @@ String? _ipv4(String value) {
     if (int.parse(match.group(i)!) > 255) return null;
   }
   return trimmed;
+}
+
+/// Turns the direct resolver setting into a transport that survives the tunnel.
+///
+/// A bare IP means "plain UDP DNS". Under TUN with `strict_route`, a UDP query
+/// sent from the physical adapter is the first thing to be dropped when the
+/// interface is reconnected, which shows up as `exchange4: context deadline
+/// exceeded` for every direct domain while the proxy keeps working. DoH over
+/// TCP survives that path, so a bare IPv4 is upgraded to the same resolver's
+/// DoH endpoint; anything the user wrote as a URL is kept as written.
+String _directResolverUrl(String raw) {
+  final trimmed = raw.trim();
+  final ip = _ipv4(trimmed);
+  if (ip == null) return trimmed;
+  return 'https://$ip/dns-query';
+}
+
+/// The IP the resolver is dialled at, or null when it is not an IP literal.
+///
+/// The route rule that keeps the resolver off the proxy matches on the address,
+/// so a URL has to be reduced to its host here. A hostname resolver would need
+/// DNS to find it, which is the loop this rule breaks; such a setting is left
+/// without a rule rather than given a wrong one.
+String? _resolverHost(String raw) {
+  final trimmed = raw.trim();
+  if (_ipv4(trimmed) case final ip?) return ip;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || !uri.hasAuthority) return null;
+  return _ipv4(uri.host);
 }
 
 /// Returns [value] when it is a hostname usable in a DNS `domain` rule.

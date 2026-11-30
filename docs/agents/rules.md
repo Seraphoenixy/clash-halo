@@ -1,7 +1,8 @@
 # 分流规则与内置规则集
 
-规则页的分流来自 Clash Verge Rev 的实测配置：18 个规则集、37,828 条条目，按
-`rule_set` 引用后交给 sing-box 匹配。
+规则页的分流来自 Clash Verge Rev 的实测配置（18 个规则集）与本项目维护的
+「中国大陆服务」集：共 19 个规则集、38,053 条条目，按 `rule_set` 引用后交给
+sing-box 匹配。
 
 ## 数据从哪来
 
@@ -15,6 +16,62 @@ python tools/gen_builtin_rulesets.py
 `rule-providers` 段，把每个 provider 转成 sing-box `inline` 规则集。参考配置变了
 就重跑一次，diff 会直接显示哪些条目增减。
 
+`geosite-cn` 不在参考配置里，由 `tools/data/cn_services.txt` 维护：每行一个域名
+后缀，生成器统一转成 `domain_suffix` 并与 Verge 的 18 个集合一起写入同一个文件。
+清单按服务归组（腾讯、阿里、字节、百度、京东、网易、美团等），`cn` 顶级域也在
+其中，覆盖所有 `.cn` 站点。国际版站点（`tiktok.com`、`bilibili.tv`、`trip.com`）
+不收录，它们仍走代理。
+
+## Fake-IP 与 geoip-cn 的关系
+
+默认开启 Fake-IP：A/AAAA 查询返回 `198.18.0.0/15` 内的合成地址。这不影响
+`geoip-cn` 匹配域名流量：生成器在每一条 `geoip-*` 规则和用户 `ip_cidr` 规则前
+插入 `{"action":"resolve"}`，路由阶段先把域名解析成真实地址，再执行 IP 规则。
+
+实测（2026-11-28）：向内核 DNS 查询 `www.csdn.net` 得到 `198.18.0.2`，以该合成
+地址发起 HTTPS，连接页显示 `host=www.csdn.net`、
+`rule_set=geoip-cn => route(direct)`、链路 `direct`。
+`packages/config/test/rules_test.dart` 的
+`fake-IP resolves only before rules that need a destination IP` 固定了这条顺序。
+
+`resolve` 必须显式指定 `server: local`。不指定时它按 DNS 路由规则选择解析器，
+而 Fake-IP 规则匹配所有 A 查询，于是 `resolve` 拿到的是合成地址，
+`geoip-*` 规则用 `198.18.x.x` 去比对中国大陆表，永远不命中。实测
+`trae-api-cn.mchost.guru`：不指定时连接落到 `route.final`（代理），指定后
+`router: match[27] rule_set=geoip-cn => route(direct)`。
+
+`geosite-cn` 不是这个匹配问题的替代修法，它补的是 IP 表的两个缺口：
+
+1. 国内服务的地址不一定落在中国大陆 IP 表内（海外 CDN、anycast、云厂商多地域）。
+   按 IP 判定会把这类连接送进代理；按域名判定不受落地地址影响。
+2. IP 规则先要 `resolve`，域名集合直接命中，少一次解析。
+
+代价是白名单只覆盖列出的服务，长尾仍由 `geoip-cn` 兜底。两者是互补关系，不是
+二选一。`geosite-cn` 放在目录首位，先于 YouTube、Bilibili、Apple 等按服务划分的
+集合：`apple.com.cn`、`icloud.cn`、`bilibili.com` 命中中国集合走直连，而不是被
+后面的代理集合捕获。`geosite-bilibili` 的默认动作也改为直连，使规则行与实际结果
+一致。
+
+### DNS 规则里的本地名称
+
+开启 Fake-IP 时，DNS 规则在 `query_type: A → fakeip` 之前先放两条：
+
+- `rule_set: geosite-private → local`：私网域名、`localhost`、`*.local` 与路由器
+  名称按真实结果返回；合成地址会让客户端连到隧道而不是本机。
+- `domain_regex: ^localhost\. → local`：客户端用 `localhost.<域名>` 访问本机端口，
+  例如微信的 `localhost.weixin.qq.com:13017`。`geosite-private` 只列了其中两个，
+  未列出的名字此前被解析成 `198.18.x.x`，日志表现为 `actively refused`。
+
+`local` 解析器的地址是纯 IPv4 时会被升级为同一地址的 DoH（`https://<ip>/dns-query`）。
+明文 UDP 在 TUN 的 `strict_route` 下最容易在网卡重连后被丢弃，日志表现为
+`exchange4: context deadline exceeded` 而代理仍可用。
+
+## 规则生效的前提
+
+内置规则只在「规则」模式下参与匹配，全局模式的 `route.final` 是代理。路由重应用
+不带 `nodeId` 时必须保留快照里的 `activeNodeId`。清空它会让下一次模式切换跳过
+`reapplyRoutingIfPossible`，界面显示规则模式而运行配置仍停留在旧模式。
+
 ## 为什么是 inline，不是 local 或远程
 
 | 方案 | 结论 |
@@ -23,7 +80,7 @@ python tools/gen_builtin_rulesets.py
 | `type: local` | 需要把规则集文件一起落地，但宿主只拷贝单个 `active.json`（`app.go` 的 `promoteConfig`）。要改 Go 与契约。 |
 | 远程 provider | 让分流依赖一次网络请求：拉取失败就会退化成"全部走代理"，比固定快照更糟。这个客户端也没有 provider 拉取器。 |
 
-代价是体积：18 个集合内联约 **641 KB**。实测（`sing-box 1.14.4`）加载 695 KB
+代价是体积：19 个集合内联约 **648 KB**。实测（`sing-box 1.14.4`）加载 695 KB
 配置约 **686 ms** 启动，可以接受。生成器**只内联被规则引用的集合**，所以只加
 「AI 服务」时文档只多 3.5 KB，不是 641 KB。
 
@@ -57,6 +114,7 @@ cd packages\config
 
 | 集合 | 条目 | 内联体积 |
 | --- | --- | --- |
+| 中国大陆服务 | 225 | 4 KB |
 | Netflix | 24 | 0.5 KB |
 | Telegram | 21 | 0.4 KB |
 | AI 服务 | 179 | 3.5 KB |
@@ -69,18 +127,26 @@ cd packages\config
 
 ## 默认全部启用
 
-首次启动会把 **18 个规则集各生成一条规则并全部启用**，与参考客户端的意图一致：
+首次启动会把 **19 个规则集各生成一条规则并全部启用**，与参考客户端的意图一致：
 私网与 CN 走直连，其余走代理（本项目 `route.final` 本来就是 `proxy`，所以真正改变
-行为的只有直连那三条）。
+行为的只有直连那几条）。
 
 走向按 **tag** 决定，不按位置：
 
 | 直连 | 代理 |
 | --- | --- |
-| `geosite-private`、`geoip-private`、`geoip-cn` | 其余 15 个 |
+| `geosite-cn`、`geosite-bilibili`、`geosite-private`、`geoip-private`、`geoip-cn` | 其余 14 个 |
 
 按 tag 而不是按列表下标，是因为目录重新生成后顺序可能变化，按下标会让私网流量
 突然走代理。
+
+### 既有安装的升级边界
+
+新增集合不能靠「每次启动补充缺失项」下发：那等于让用户删除的规则重新出现。
+`upgradeSeededRules` 只认一种情况——数据库里的列表与上一版内置的 18 条默认规则
+逐项相同（id、类型、值、动作、启用状态、备注都一致）。满足时才整体替换为新的
+19 条并标记需要应用；只要用户删过、改过、排序过或禁用过任何一条，就原样保留。
+空数组同样保持为空。`apps/flutter/test/routing_settings_test.dart` 覆盖这三种状态。
 
 ### 三个必须守住的边界
 
@@ -102,7 +168,7 @@ cd packages\config
 curl -sS http://127.0.0.1:9090/rules
 ```
 
-18 条规则集 + 4 条内置 = 22 条，`active.json` 里能看到 18 个 `rule_set`。
+19 条规则集 + 4 条内置 = 23 条，`active.json` 里能看到 19 个 `rule_set`。
 
 ## 交互上的两个决定
 

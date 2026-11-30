@@ -192,8 +192,13 @@ func (a *Applier) Apply(p Params) (any, *contract.ErrorObj) {
 	_, _ = d.Store.Update(func(s *state.Snapshot) {
 		s.ConfigHash = hash
 		s.ConfigVersion = previousVersion + 1
-		s.ActiveNodeID = p.NodeID
-		s.ActiveNodeName = p.NodeName
+		// A routing re-apply rebuilds the document without node metadata.
+		// Clearing the active node here makes the next mode change skip the
+		// re-apply path, leaving the running config on the previous mode.
+		if p.NodeID != "" {
+			s.ActiveNodeID = p.NodeID
+			s.ActiveNodeName = p.NodeName
+		}
 		if p.Mode != "" {
 			s.Mode = state.ProxyMode(p.Mode)
 		}

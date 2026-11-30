@@ -57,14 +57,47 @@ void main() {
     expect(const RoutingSettings().fakeIp, isTrue);
     expect(const RoutingSettings().copyWith(fakeIp: false).fakeIp, isFalse);
 
-    final built = const RoutingSettings().build(node());
+    final built = RoutingSettings(
+      rules: [
+        for (final set in builtinRuleSets)
+          RoutingRule(
+            id: set.tag,
+            kind: RuleKind.ruleSet,
+            value: set.tag,
+            action: set.tag.startsWith('geoip-')
+                ? RuleAction.direct
+                : RuleAction.proxy,
+          ),
+      ],
+    ).build(node());
     expect(built.ok, isTrue);
     final dns = built.config!.document['dns'] as Map;
-    expect((dns['servers'] as List).last, {
+    final servers = (dns['servers'] as List).cast<Map<String, Object?>>();
+    expect(servers.last, {
       'type': 'fakeip',
       'tag': 'fakeip',
       'inet4_range': kFakeIpv4Range,
     });
+    // The direct resolver ships as a bare IPv4 and is upgraded to DoH: the
+    // shape matters because under TUN with strict_route the plain-UDP query
+    // is the first thing dropped on an interface reconnect.
+    expect(servers[1], {
+      'type': 'https',
+      'tag': 'local',
+      'server': '223.5.5.5',
+      'path': '/dns-query',
+    });
+    // Loopback names always resolve locally — the static rule survives
+    // edits to the rule list — and the private set keeps router names off
+    // Fake-IP while the geosite-private rule is enabled.
+    expect(dns['rules'], [
+      {'domain': ['a.example.com'], 'server': 'local'},
+      {'ip_version': 6, 'action': 'predefined', 'rcode': 'NOERROR'},
+      {'domain_suffix': ['localhost', 'local'], 'server': 'local'},
+      {'domain_regex': [r'^localhost\.'], 'server': 'local'},
+      {'rule_set': ['geosite-private'], 'server': 'local'},
+      {'query_type': ['A'], 'server': 'fakeip'},
+    ]);
   });
 
   test('the unused legacy fake-IP key does not disable the migration', () {
@@ -158,5 +191,119 @@ void main() {
     expect(desktop.ok, isTrue);
     final route = desktop.config!.document['route'] as Map;
     expect(route['auto_detect_interface'], isTrue);
+  });
+
+  test('the ip rules resolve through the direct resolver, not Fake-IP', () {
+    // A domain in no geosite set (trae-api-cn.mchost.guru) is classified by
+    // geoip-cn. That only works if `resolve` bypasses the DNS rules; with a
+    // bare `resolve` the Fake-IP rule answers and the IP rule sees 198.18.x.x,
+    // so the connection fell through to route.final (proxy).
+    final built = RoutingSettings(
+      rules: [
+        for (final set in builtinRuleSets)
+          RoutingRule(
+            id: set.tag,
+            kind: RuleKind.ruleSet,
+            value: set.tag,
+            action: set.tag.startsWith('geoip-')
+                ? RuleAction.direct
+                : RuleAction.proxy,
+          ),
+      ],
+    ).build(node());
+    expect(built.ok, isTrue);
+    final rules = ((built.config!.document['route'] as Map)['rules'] as List)
+        .cast<Map>();
+    final resolves = rules.where((r) => r['action'] == 'resolve').toList();
+    expect(resolves, isNotEmpty);
+    for (final resolve in resolves) {
+      expect(resolve['server'], 'local');
+    }
+  });
+
+  group('seeded rule list upgrade', () {
+    const legacyDirect = {'geosite-private', 'geoip-private', 'geoip-cn'};
+
+    setUp(() => RoutingSettings.justSeededDefaults = false);
+    tearDown(() => RoutingSettings.justSeededDefaults = false);
+
+    List<RoutingRule> legacyDefaults() => [
+      for (final set in builtinRuleSets)
+        if (set.tag != 'geosite-cn')
+          RoutingRule(
+            id: set.tag,
+            kind: RuleKind.ruleSet,
+            value: set.tag,
+            action: legacyDirect.contains(set.tag)
+                ? RuleAction.direct
+                : RuleAction.proxy,
+          ),
+    ];
+
+    void storeSettings(SettingsRepository repository, List<RoutingRule> rules) {
+      repository.setRaw(
+        'routing.rules',
+        jsonEncode([for (final rule in rules) rule.toJson()]),
+      );
+    }
+
+    test('an untouched previous default list gains the China-service set', () {
+      final dir = Directory.systemTemp.createTempSync('halo-rules-upgrade-');
+      final opened = HaloStore.open('${dir.path}/halo.db');
+      final repository = SettingsRepository(opened.store!);
+      try {
+        storeSettings(repository, legacyDefaults());
+        expect(RoutingSettings.justSeededDefaults, isFalse);
+
+        final loaded = RoutingSettings.load(repository);
+        expect(loaded.rules, hasLength(builtinRuleSets.length));
+        expect(loaded.rules.first.value, 'geosite-cn');
+        expect(loaded.rules.first.action, RuleAction.direct);
+        expect(RoutingSettings.justSeededDefaults, isTrue);
+
+        final stored = jsonDecode(repository.raw('routing.rules')!) as List;
+        expect(stored, hasLength(builtinRuleSets.length));
+      } finally {
+        opened.store!.close();
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('a deleted list stays deleted', () {
+      final dir = Directory.systemTemp.createTempSync('halo-rules-deleted-');
+      final opened = HaloStore.open('${dir.path}/halo.db');
+      final repository = SettingsRepository(opened.store!);
+      try {
+        repository.setRaw('routing.rules', '[]');
+        final loaded = RoutingSettings.load(repository);
+        expect(loaded.rules, isEmpty);
+        expect(RoutingSettings.justSeededDefaults, isFalse);
+      } finally {
+        opened.store!.close();
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('an edited list is left alone', () {
+      final dir = Directory.systemTemp.createTempSync('halo-rules-edited-');
+      final opened = HaloStore.open('${dir.path}/halo.db');
+      final repository = SettingsRepository(opened.store!);
+      try {
+        final edited = legacyDefaults()
+          ..removeWhere((rule) => rule.value == 'geosite-geolocation');
+        storeSettings(repository, edited);
+
+        final loaded = RoutingSettings.load(repository);
+        expect(loaded.rules, hasLength(edited.length));
+        expect(
+          loaded.rules.map((rule) => rule.value),
+          isNot(contains('geosite-cn')),
+        );
+        expect(RoutingSettings.justSeededDefaults, isFalse);
+      } finally {
+        opened.store!.close();
+        dir.deleteSync(recursive: true);
+      }
+    });
   });
 }

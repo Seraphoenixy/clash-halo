@@ -329,6 +329,20 @@ func TestInjectSetsAutoDetectInterface(t *testing.T) {
 	}
 }
 
+func TestInjectPreservesNaiveTransport(t *testing.T) {
+	input := `{"inbounds":[],"outbounds":[
+		{"type":"naive","tag":"h3","quic":true,"udp_over_tcp":true},
+		{"type":"naive","tag":"h2","quic":false},
+		{"type":"naive","tag":"default"},
+		{"type":"direct","tag":"direct"}
+	]}`
+	want := docOf(t, []byte(input))["outbounds"]
+	got := docOf(t, mustInject(t, input, DefaultOptions()))["outbounds"]
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("outbounds = %v, want %v", got, want)
+	}
+}
+
 func TestInjectDoesNotMutateInput(t *testing.T) {
 	for _, in := range []string{minimalBaseConfig, richConfig, `{"inbounds":[{"type":"tun","tag":"old"}]}`} {
 		raw := []byte(in)

@@ -51,19 +51,30 @@ void main() {
     test('sends private and mainland-China traffic direct, the rest proxied',
         () {
       final rules = {for (final r in defaultRules()) r.value: r.action};
-      // These three must never be proxied: 192.168.x.x cannot be reached
-      // through the proxy, and doing it is the classic "my LAN broke" report.
-      for (final tag in ['geosite-private', 'geoip-private', 'geoip-cn']) {
+      const directTags = {
+        'geosite-cn',
+        'geosite-bilibili',
+        'geosite-private',
+        'geoip-private',
+        'geoip-cn',
+      };
+      // 192.168.x.x cannot be reached through the proxy, and domestic services
+      // would pay an extra round trip.
+      for (final tag in directTags) {
         expect(rules[tag], RuleAction.direct, reason: tag);
       }
       // The rest go through the proxy, which is also what route.final does, so
       // they are declarations rather than behaviour changes.
       for (final entry in rules.entries) {
-        if (['geosite-private', 'geoip-private', 'geoip-cn'].contains(entry.key)) {
-          continue;
-        }
+        if (directTags.contains(entry.key)) continue;
         expect(entry.value, RuleAction.proxy, reason: entry.key);
       }
+    });
+
+    test('the China-service set is matched first', () {
+      final rules = defaultRules();
+      expect(rules.first.value, 'geosite-cn');
+      expect(rules.first.action, RuleAction.direct);
     });
 
     test('order follows the catalogue so specific sets win over broad ones',

@@ -83,7 +83,7 @@ halo-host.exe（托盘后台，普通权限）
 ## 构建
 
 ```powershell
-# 1. 下载并校验 sing-box 1.14.4（放入 prototype/bin）
+# 1. 下载并校验 sing-box 1.14.6（放入 prototype/bin）
 pwsh -NoProfile -File scripts/fetch-singbox.ps1
 
 # 2. 构建运行目录 build\windows-x64

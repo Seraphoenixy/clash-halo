@@ -12,7 +12,7 @@
   libbox.aar 逐一核对）与 `CommandServerHandler`；`openTun` 用
   `VpnService.Builder` 建 TUN 并把 fd 交给内核；`autoDetectInterfaceControl`
   即 `protect(fd)`。
-- libbox 来自**锁定的 sing-box v1.14.4 源码**，与 Windows 侧 `sing-box.exe`
+- libbox 来自**锁定的 sing-box v1.14.6 源码**，与 Windows 侧 `sing-box.exe`
   同版本同源；构建参数与官方 `build_libbox` 一致（arm64、androidapi 24，
   `-libname=box`）。产物解包为 `libs/libbox.jar`（绑定）+
   `src/main/jniLibs/arm64-v8a/libbox.so`（运行时）；`libs/` 与 `jniLibs/`
@@ -61,14 +61,14 @@
 ## libbox 构建方式（内核版本变更时执行）
 
 ```bash
-# 1. 取源码（goproxy 模块 zip 或 git clone v1.14.4），git init + tag v1.14.4
+# 1. 取源码（goproxy 模块 zip 或 git clone v1.14.6），git init + tag v1.14.6
 #    （让 libbox 上报正确版本号）
 # 2. 工具链：sagernet gomobile fork v0.1.13（官方 Makefile 指定）、JDK 17
 #    （build_libbox 硬校验 openjdk 17）、NDK、SDK
 # 3. 在 sing-box 源码目录：
 gomobile bind -v -o libbox.aar -target android/arm64 -androidapi 24 \
   -javapkg=io.nekohasekai -libname=box -trimpath -buildvcs=false \
-  -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.4 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid=" \
+  -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.6 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid=" \
   -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_clash_api,with_usbip,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_tailscale,ts_omit_logtail,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient,ts_omit_doctor,ts_omit_capture,ts_omit_kube,ts_omit_aws,ts_omit_synology,ts_omit_bird" \
   ./experimental/libbox
 # 4. 解包进模块：classes.jar → libs/libbox.jar；jni/arm64-v8a/*.so → src/main/jniLibs/

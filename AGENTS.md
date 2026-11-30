@@ -44,6 +44,7 @@ libbox，状态写在应用私有目录的 `vpn-state.json`。见
 | 要用命令行导入订阅 / 节点 | [docs/agents/cli.md](docs/agents/cli.md) |
 | 要改分流规则 / 内置规则集 | [docs/agents/rules.md](docs/agents/rules.md) |
 | 要改 TUN 服务 / 安装时机 / 后端回退 | [docs/tun-service-design.md](docs/tun-service-design.md) |
+| 要排查故障、怀疑上游缺陷 | [docs/agents/troubleshooting.md](docs/agents/troubleshooting.md) |
 
 设计与架构背景（面向人，非操作约束）：
 
