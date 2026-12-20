@@ -125,6 +125,12 @@ type App struct {
 	// when the snapshot already says it is off. Tests replace it to avoid
 	// touching the developer's real registry.
 	clearStaleProxy func(endpoint string) (bool, error)
+	// autoLaunchStatus/Enable/Disable wrap the HKCU Run startup entry. Nil
+	// means the real registry; tests replace them so a unit test never modifies
+	// the developer's startup items.
+	autoLaunchStatus  func() (bool, string)
+	autoLaunchEnable  func(autolaunch.Spec) (string, error)
+	autoLaunchDisable func() error
 
 	// disableSystemProxy is the registry half of "turn the system proxy off".
 	// Nil means the real restore; tests replace it because writing HKCU\…\
@@ -308,20 +314,27 @@ func New(paths Paths, hostVersion string) (*App, error) {
 	// with the switch permanently disabled, which makes the feature unusable on
 	// exactly the first run where the user wants it.
 	a.refreshSystemProxySupport()
-	// The registry is the truth for auto-start, not the last snapshot: the user
-	// can remove the entry from Task Manager's startup tab at any time, and a
-	// snapshot that still claims "enabled" would then be lying.
-	a.refreshAutoLaunch()
 	return a, nil
 }
 
-// refreshAutoLaunch reconciles the snapshot with the actual startup entry.
-func (a *App) refreshAutoLaunch() {
-	enabled, command := autolaunch.Status()
+// RefreshAutoLaunch reconciles the snapshot with the actual startup entry.
+//
+// The registry is the truth for auto-start, not the last snapshot: the user
+// can remove the entry from Task Manager's startup tab at any time, and a
+// snapshot that still claims "enabled" would then be lying.
+func (a *App) RefreshAutoLaunch() {
+	status := a.autoLaunchStatus
+	if status == nil {
+		status = autolaunch.Status
+	}
+	enabled, command := status()
 	// An entry pointing at a binary that no longer exists (an older install
 	// directory) is not "enabled" in any useful sense.
 	if enabled && !autolaunch.Matches(command, a.Paths.HostExe) {
 		enabled = false
+	}
+	if a.Store.Snapshot().AutoLaunch == enabled {
+		return
 	}
 	_, _ = a.Store.Update(func(s *state.Snapshot) {
 		s.AutoLaunch = enabled
@@ -562,6 +575,9 @@ func (a *App) snapshot() state.Snapshot {
 	// A tunnel that died is only visible through the service's status, so the
 	// snapshot is where it gets folded back in.
 	a.reconcileTun()
+	// The startup entry can change outside the app (Task Manager's startup tab),
+	// so each snapshot read checks the registry before answering.
+	a.RefreshAutoLaunch()
 	snap := a.Store.Snapshot()
 	if size := a.Log.TotalSize(); size != snap.LogBytes {
 		snap.LogBytes = size
@@ -1176,7 +1192,11 @@ func (a *App) autoLaunchSet(req *contract.Request) (any, *contract.ErrorObj) {
 	if p.Enabled {
 		// --silent: starting with Windows should restore the proxy and show the
 		// tray icon, not throw a window in the user's face at login.
-		command, err := autolaunch.Enable(autolaunch.Spec{
+		enable := a.autoLaunchEnable
+		if enable == nil {
+			enable = autolaunch.Enable
+		}
+		command, err := enable(autolaunch.Spec{
 			Executable: exe,
 			DataDir:    a.Paths.Root,
 			ExtraArgs:  []string{"--silent-start"},
@@ -1190,7 +1210,11 @@ func (a *App) autoLaunchSet(req *contract.Request) (any, *contract.ErrorObj) {
 		}
 		a.Log.Writef("[host] 开机自启已启用: %s", command)
 	} else {
-		if err := autolaunch.Disable(); err != nil {
+		disable := a.autoLaunchDisable
+		if disable == nil {
+			disable = autolaunch.Disable
+		}
+		if err := disable(); err != nil {
 			return nil, &contract.ErrorObj{
 				Code:    contract.ErrInternal,
 				Message: "关闭开机自启失败",
@@ -1199,10 +1223,10 @@ func (a *App) autoLaunchSet(req *contract.Request) (any, *contract.ErrorObj) {
 		}
 		a.Log.Writef("[host] 开机自启已关闭")
 	}
-	_, _ = a.Store.Update(func(s *state.Snapshot) {
-		s.AutoLaunch = p.Enabled
-	})
-	return map[string]any{"enabled": p.Enabled}, nil
+	// Report what the registry now says rather than echoing the request: a
+	// policy or another program can leave the entry in a different state.
+	a.RefreshAutoLaunch()
+	return map[string]any{"enabled": a.Store.Snapshot().AutoLaunch}, nil
 }
 
 // coreResumeSet stores whether the next launch should start the core again.

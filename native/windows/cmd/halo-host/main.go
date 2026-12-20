@@ -109,6 +109,10 @@ func main() {
 	// the Windows proxy. Repair that before a browser starts using the stale
 	// endpoint; TUN traffic itself is unaffected.
 	a.ReconcileTunSystemProxy()
+	// The registry is the truth for auto-start, not the last snapshot: the user
+	// can remove the entry from Task Manager's startup tab at any time, and a
+	// snapshot that still claims "enabled" would then be lying.
+	a.RefreshAutoLaunch()
 	// The traffic statistics belong to the host process, not to whichever
 	// window happens to be open. Starting the clock here means the counters keep
 	// moving while the UI is closed and a reopened window reads the same totals.

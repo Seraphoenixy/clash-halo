@@ -2,13 +2,79 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:halo/src/ipc/halo_client.dart';
 import 'package:halo/src/state/app_controller.dart';
 import 'package:halo/src/state/diagnostics.dart';
 import 'package:halo/src/state/routing_settings.dart';
 import 'package:halo/src/theme.dart';
 import 'package:halo/src/ui/pages/settings_page.dart';
+import 'package:halo/src/ui/widgets.dart';
+import 'package:halo_contracts/halo_contracts.dart';
 import 'package:halo_domain/halo_domain.dart';
 import 'package:halo_storage/halo_storage.dart';
+
+class _AutoLaunchClient extends HaloClient {
+  _AutoLaunchClient() : super(pipeName: 'never-connected');
+
+  bool enabled = false;
+  bool failWrites = false;
+  int version = 1;
+  final List<bool> requests = <bool>[];
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  Future<HaloResponse> send(
+    String action, {
+    Map<String, Object?> params = const {},
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (action == HaloAction.autoLaunchSet) {
+      final want = params['enabled'] == true;
+      requests.add(want);
+      if (failWrites) {
+        return HaloResponse.failure(
+          'fake',
+          const HaloError(HaloErrorCode.internal, '注册表写入被拒绝'),
+          stateVersion: version,
+        );
+      }
+      enabled = want;
+      version++;
+      return HaloResponse.success(
+        'fake',
+        result: {'enabled': enabled},
+        stateVersion: version,
+      );
+    }
+    return HaloResponse.success('fake', stateVersion: version);
+  }
+
+  @override
+  Future<HaloResponse> sendRead(
+    String action, {
+    Map<String, Object?> params = const {},
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (action == HaloAction.snapshotGet) {
+      return HaloResponse.success(
+        'fake',
+        result: {
+          'stateVersion': version,
+          'coreState': 'stopped',
+          'autoLaunch': enabled,
+        },
+        stateVersion: version,
+      );
+    }
+    return HaloResponse.success(
+      'fake',
+      result: const {},
+      stateVersion: version,
+    );
+  }
+}
 
 void main() {
   group('diagnostic text', () {
@@ -28,6 +94,7 @@ void main() {
           systemProxyEnabled: true,
           tunEnabled: false,
           tunSupported: true,
+          autoLaunchEnabled: true,
           speedTestRunning: false,
           logBytes: 3 * 1024 * 1024,
           themeModeLabel: '跟随系统',
@@ -44,6 +111,7 @@ void main() {
       expect(text, contains('订阅: 0 条'));
       expect(text, contains('设置项: 12 条'));
       expect(text, contains('测速并发: 4'));
+      expect(text, contains('开机自启: 开启'));
       expect(text, contains('日志级别: 警告（默认）'));
       expect(text, contains('3.0 MB'));
       expect(text, contains('2026-11-04 20:30:15'));
@@ -64,6 +132,7 @@ void main() {
         systemProxyEnabled: false,
         tunEnabled: false,
         tunSupported: false,
+        autoLaunchEnabled: false,
         speedTestRunning: false,
         logBytes: 0,
         themeModeLabel: '浅色',
@@ -75,6 +144,7 @@ void main() {
       );
       expect(buildDiagnosticsText(withApplied(true)), isNot(contains('尚未应用')));
       expect(buildDiagnosticsText(withApplied(false)), contains('尚未应用'));
+      expect(buildDiagnosticsText(withApplied(false)), contains('开机自启: 关闭'));
       // An unopened database must read as unknown, not as "0 条".
       expect(buildDiagnosticsText(withApplied(true)), contains('未知'));
     });
@@ -470,6 +540,90 @@ void main() {
         reason: '选择后必须落到 routing.logLevel',
       );
       expect(RoutingSettings.load(controller.settingsRepo).logLevel, 'debug');
+    });
+  });
+
+  group('auto-launch switch', () {
+    late Directory dir;
+    late _AutoLaunchClient client;
+    late AppController controller;
+
+    setUp(() async {
+      dir = Directory.systemTemp.createTempSync('halo-settings-autolaunch-');
+      client = _AutoLaunchClient();
+      controller = AppController(client: client, dataDir: dir.path);
+      await controller.start(connectHost: false);
+      controller.applySnapshotForTest(
+        const RuntimeSnapshot(stateVersion: 1, coreState: CoreState.stopped),
+        connected: true,
+      );
+    });
+
+    tearDown(() async {
+      await controller.dispose();
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    Future<void> pumpSettings(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1600, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildHaloTheme(Brightness.light),
+          home: Scaffold(
+            body: SizedBox(
+              width: 1200,
+              height: 2200,
+              child: SettingsPage(controller: controller),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    testWidgets('writes the toggled state and renders what the host reports', (
+      tester,
+    ) async {
+      await pumpSettings(tester);
+      final tile = find.byKey(const ValueKey('auto-launch'));
+      expect(tester.widget<HaloSwitchTile>(tile).value, isFalse);
+
+      await tester.tap(tile);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(client.requests, [true]);
+      expect(controller.snapshot?.autoLaunch, isTrue);
+      expect(
+        tester.widget<HaloSwitchTile>(tile).value,
+        isTrue,
+        reason: '开关显示宿主从注册表读回的状态',
+      );
+
+      await tester.tap(tile);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(client.requests, [true, false]);
+      expect(tester.widget<HaloSwitchTile>(tile).value, isFalse);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a rejected registry write leaves the switch off', (
+      tester,
+    ) async {
+      client.failWrites = true;
+      await pumpSettings(tester);
+      final tile = find.byKey(const ValueKey('auto-launch'));
+      await tester.tap(tile);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(client.requests, [true]);
+      expect(tester.widget<HaloSwitchTile>(tile).value, isFalse);
+      expect(find.textContaining('设置开机自启失败'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
     });
   });
 }

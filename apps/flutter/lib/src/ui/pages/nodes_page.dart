@@ -1564,9 +1564,9 @@ class _NodesPageState extends State<NodesPage> {
                       _selected.removeWhere((id) => !next.contains(id));
                     }),
                     onSelectAll: () => _toggleAll(visible),
-                    onTestSelected: _selected.isEmpty || !c.canOperate || _busy
+                    onTestThroughput: _selected.isEmpty || !c.canOperate || _busy
                         ? null
-                        : _testSelected,
+                        : () => _testThroughput(),
                     onRenameSelected: _selected.isEmpty || _busy
                         ? null
                         : () => _promptRename(false),
@@ -2066,7 +2066,7 @@ class _Toolbar extends StatelessWidget {
     required this.latency,
     required this.onLatency,
     required this.onSelectAll,
-    required this.onTestSelected,
+    required this.onTestThroughput,
     required this.onRenameSelected,
     required this.onRenameAll,
     required this.onMove,
@@ -2086,7 +2086,7 @@ class _Toolbar extends StatelessWidget {
   final LatencyFilter? latency;
   final ValueChanged<LatencyFilter?> onLatency;
   final VoidCallback onSelectAll;
-  final VoidCallback? onTestSelected;
+  final VoidCallback? onTestThroughput;
   final VoidCallback? onRenameSelected;
   final VoidCallback? onRenameAll;
   final VoidCallback? onMove;
@@ -2160,9 +2160,9 @@ class _Toolbar extends StatelessWidget {
         ),
         _BarButton(
           icon: Icons.speed,
-          label: '测延迟',
-          tooltip: '测试所选节点的延迟',
-          onPressed: onTestSelected,
+          label: '测速度',
+          tooltip: '测试所选节点的下载速度（会消耗流量）',
+          onPressed: onTestThroughput,
         ),
         _BarButton(
           icon: Icons.cleaning_services_outlined,

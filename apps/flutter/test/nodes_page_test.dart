@@ -454,7 +454,8 @@ void main() {
       final controller = await pumpNodes(tester);
       try {
         expect(find.text('全选'), findsOneWidget);
-        expect(find.text('测延迟'), findsOneWidget);
+        expect(find.text('测速度'), findsOneWidget);
+        expect(find.text('测延迟'), findsNothing);
         expect(find.text('删除'), findsWidgets);
         expect(find.text('更多'), findsOneWidget);
         // The low-frequency actions are behind the menu, not on the bar.
@@ -1770,9 +1771,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.textContaining('已选 1'), findsWidgets);
 
-      await tester.tap(find.text('测延迟'));
+      await tester.tap(find.text('测速度'));
       await tester.pump(const Duration(milliseconds: 200));
 
+      expect(client.startedMetrics, ['download'], reason: '工具栏测速度必须发起下载测速');
       expect(
         find.text('正在测速 · 0/1 · Esc 停止'),
         findsOneWidget,
@@ -1796,9 +1798,9 @@ void main() {
             'results': [
               {
                 'nodeId': testedId,
-                'metric': SpeedMetric.proxyLatency.wire,
+                'metric': SpeedMetric.download.wire,
                 'ok': true,
-                'latencyMs': 120,
+                'downloadBps': 12500000,
               },
             ],
           },

@@ -27,6 +27,7 @@ class DiagnosticsInput {
     required this.systemProxyEnabled,
     required this.tunEnabled,
     required this.tunSupported,
+    required this.autoLaunchEnabled,
     required this.speedTestRunning,
     required this.logBytes,
     required this.themeModeLabel,
@@ -55,6 +56,7 @@ class DiagnosticsInput {
   final bool systemProxyEnabled;
   final bool tunEnabled;
   final bool tunSupported;
+  final bool autoLaunchEnabled;
   final bool speedTestRunning;
   final int logBytes;
   final String themeModeLabel;
@@ -126,6 +128,7 @@ String buildDiagnosticsText(DiagnosticsInput input) {
     ..writeln('状态版本: ${input.stateVersion} · 配置版本: ${input.configVersion}')
     ..writeln()
     ..writeln('[设置]')
+    ..writeln('开机自启: ${input.autoLaunchEnabled ? '开启' : '关闭'}')
     ..writeln('主题: ${input.themeModeLabel}')
     ..writeln(
       '日志级别: ${input.logLevelLabel}'

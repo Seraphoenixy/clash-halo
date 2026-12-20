@@ -89,6 +89,7 @@ DiagnosticsInput diagnosticsFor(
     systemProxyEnabled: snap?.systemProxy.enabled ?? false,
     tunEnabled: snap?.tunState == TunState.enabled,
     tunSupported: snap?.tunSupported ?? false,
+    autoLaunchEnabled: snap?.autoLaunch ?? false,
     speedTestRunning: snap?.speedTestRunning ?? false,
     logBytes: snap?.logBytes ?? 0,
     themeModeLabel: switch (themeMode) {
@@ -404,11 +405,6 @@ class _SettingsPageState extends State<SettingsPage> {
     return password;
   }
 
-  /// Toggles the run-at-login entry.
-  ///
-  /// The switch shows the value the host reported, not the value that was
-  /// requested: the host re-reads the registry after writing, so a rejected
-  /// write (a locked-down policy) leaves the switch where it actually is.
   Future<void> _setCoreResume(bool enabled) async {
     setState(() => _busy = true);
     try {
@@ -423,6 +419,11 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  /// Toggles the run-at-login entry.
+  ///
+  /// The switch shows the value the host reported, not the value that was
+  /// requested: the host re-reads the registry after writing, so a rejected
+  /// write (a locked-down policy) leaves the switch where it actually is.
   Future<void> _setAutoLaunch(bool enabled) async {
     setState(() => _busy = true);
     try {
@@ -730,10 +731,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const SizedBox(height: HaloMetrics.blockGap),
                 HaloSwitchTile(
+                  key: const ValueKey('auto-launch'),
                   title: '开机自动启动',
                   subtitle: snap?.autoLaunch == true
-                      ? '已写入当前用户的启动项：登录后自动启动并恢复代理，不显示窗口'
-                      : '登录 Windows 后在后台启动并恢复代理，需要时再从托盘打开界面',
+                      ? '已写入当前用户的启动项：登录后自动启动后台服务并显示托盘图标，不显示窗口'
+                      : '开启后登录 Windows 时在后台自动启动并显示托盘图标，不显示窗口',
                   value: snap?.autoLaunch == true,
                   onChanged: c.connected && !_busy
                       ? (v) => _setAutoLaunch(v)

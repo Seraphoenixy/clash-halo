@@ -126,13 +126,34 @@ func Matches(command, executable string) bool {
 	if command == "" || executable == "" {
 		return false
 	}
-	first := strings.Trim(strings.SplitN(command, " ", 2)[0], `"`)
+	first := firstArgument(command)
 	a, errA := filepath.Abs(first)
 	b, errB := filepath.Abs(executable)
 	if errA != nil || errB != nil {
 		return strings.EqualFold(first, executable)
 	}
 	return strings.EqualFold(a, b)
+}
+
+// firstArgument extracts the executable token from a startup command line.
+//
+// A quoted path can itself contain spaces — the default install directory is
+// %LOCALAPPDATA%\Programs\Clash Halo — so splitting on the first space would
+// leave a prefix of the quoted path and make every default install look
+// stale.
+func firstArgument(command string) string {
+	s := strings.TrimLeft(command, " \t")
+	if strings.HasPrefix(s, `"`) {
+		s = s[1:]
+		if end := strings.IndexByte(s, '"'); end >= 0 {
+			return s[:end]
+		}
+		return s
+	}
+	if end := strings.IndexAny(s, " \t"); end >= 0 {
+		return s[:end]
+	}
+	return s
 }
 
 func runKeyPath() string {
