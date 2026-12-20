@@ -165,7 +165,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     if (preview == null || preview.isEmpty) return;
     setState(() => _busy = true);
     try {
-      final (:total, :duplicates) = c.saveImport(preview, source: _previewSource);
+      final (:total, :duplicates) = c.saveImport(
+        preview,
+        source: _previewSource,
+      );
       // Deliberately no subscription record here.
       //
       // This path only ever handles pasted content (a URL is imported by
@@ -684,10 +687,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                     shrinkWrap: true,
                     itemCount: allSamples.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, index) => _failureRow(
-                      context,
-                      allSamples[index],
-                    ),
+                    itemBuilder: (context, index) =>
+                        _failureRow(context, allSamples[index]),
                   ),
                 ),
             ],
@@ -867,6 +868,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               child: SingleChildScrollView(
                 child: SectionCard(
                   title: '导入节点',
+                  icon: Icons.add_link,
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -919,8 +921,11 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                       const SizedBox(height: HaloMetrics.blockGap),
                       if (_preview != null) _ImportPreview(result: _preview!),
                       const SizedBox(height: HaloMetrics.blockGap),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.end,
+                        spacing: HaloMetrics.blockGap,
+                        runSpacing: HaloMetrics.blockGap,
                         children: [
                           SizedBox(
                             width: 240,
@@ -934,33 +939,39 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                               ),
                             ),
                           ),
-                          const Spacer(),
-                          if (_preview != null) ...[
-                            TextButton(
-                              onPressed: () => setState(() => _preview = null),
-                              child: const Text('清除预览'),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          // The primary action follows the state: parse, then commit.
-                          // Two always-visible buttons made the second one look
-                          // available before there was anything to commit.
-                          FilledButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : (_preview != null &&
-                                          _preview!.isEmpty == false
-                                      ? _commit
-                                      : _parse),
-                            icon: const Icon(
-                              Icons.fact_check_outlined,
-                              size: 15,
-                            ),
-                            label: Text(
-                              _preview != null && _preview!.isEmpty == false
-                                  ? '写入节点列表（${_preview!.importedCount}）'
-                                  : '解析并预览',
-                            ),
+                          Wrap(
+                            spacing: HaloMetrics.blockGap,
+                            runSpacing: HaloMetrics.rowGap,
+                            alignment: WrapAlignment.end,
+                            children: [
+                              if (_preview != null) ...[
+                                TextButton(
+                                  onPressed: () =>
+                                      setState(() => _preview = null),
+                                  child: const Text('清除预览'),
+                                ),
+                              ],
+                              // The primary action follows the state: parse, then commit.
+                              // Two always-visible buttons made the second one look
+                              // available before there was anything to commit.
+                              FilledButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : (_preview != null &&
+                                              _preview!.isEmpty == false
+                                          ? _commit
+                                          : _parse),
+                                icon: const Icon(
+                                  Icons.fact_check_outlined,
+                                  size: 15,
+                                ),
+                                label: Text(
+                                  _preview != null && _preview!.isEmpty == false
+                                      ? '写入节点列表（${_preview!.importedCount}）'
+                                      : '解析并预览',
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1359,7 +1370,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   Widget _collapsedImportHeader(BuildContext context) {
     final p = HaloPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: HaloMetrics.lineGap),
       child: SectionCard(
         key: const ValueKey('sub-import-collapsed'),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1621,234 +1632,266 @@ class _ProfileRow extends StatelessWidget {
     final p = HaloPalette.of(context);
     final failed = profile.lastError != null;
     final remote = isRemoteProfile(profile);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-      child: Row(
-        children: [
-          if (selectable)
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: _SubCheckbox(
-                key: ValueKey('sub-check-${profile.id}'),
-                checked: selected,
-                onTap: onToggleSelect,
-              ),
+    final details = Row(
+      children: [
+        if (selectable)
+          Padding(
+            padding: const EdgeInsets.only(right: 2),
+            child: _SubCheckbox(
+              key: ValueKey('sub-check-${profile.id}'),
+              checked: selected,
+              onTap: onToggleSelect,
             ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: HaloMetrics.rowGap,
+                runSpacing: HaloMetrics.lineGap,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    profile.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  StatusChip(
+                    label: failed ? '更新失败' : (nodeCount > 0 ? '正常' : '无节点'),
+                    color: failed
+                        ? HaloColors.danger
+                        : (nodeCount > 0
+                              ? HaloColors.success
+                              : HaloColors.warning),
+                  ),
+                  if (profile.enabled && profile.autoUpdate) ...[
+                    StatusChip(
+                      label: intervalChipLabel(profile.updateIntervalMinutes),
+                      color: HaloColors.info,
+                    ),
+                  ],
+                  // Where the row is filed, on the row itself. Without it a
+                  // filtered list is indistinguishable from an unfiltered one
+                  // once the chip above scrolls out of view.
+                  if (groupName != null) ...[
+                    StatusChip(label: groupName!, color: HaloColors.info),
+                  ],
+                ],
+              ),
+              const SizedBox(height: HaloMetrics.hairGap),
+              // The masked form, with the full address behind an explicit
+              // action. Printing the endpoint verbatim meant a screenshot of
+              // the app could carry a working subscription token.
+              InkWell(
+                onTap: profile.hasHiddenUrlParts ? onShowUrl : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(
                       child: Text(
-                        profile.name,
+                        '${profile.displayUrl} · $nodeCount 个节点 · '
+                        '上次更新 ${formatDateTime(profile.lastUpdatedAtMs)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleSmall,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: p.textSecondary,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    StatusChip(
-                      label: failed ? '更新失败' : (nodeCount > 0 ? '正常' : '无节点'),
-                      color: failed
-                          ? HaloColors.danger
-                          : (nodeCount > 0
-                                ? HaloColors.success
-                                : HaloColors.warning),
-                    ),
-                    if (profile.enabled && profile.autoUpdate) ...[
-                      const SizedBox(width: 6),
-                      StatusChip(
-                        label: intervalChipLabel(profile.updateIntervalMinutes),
-                        color: HaloColors.info,
+                    if (profile.hasHiddenUrlParts) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.visibility_outlined,
+                        size: 11,
+                        color: p.textTertiary,
                       ),
-                    ],
-                    // Where the row is filed, on the row itself. Without it a
-                    // filtered list is indistinguishable from an unfiltered one
-                    // once the chip above scrolls out of view.
-                    if (groupName != null) ...[
-                      const SizedBox(width: 6),
-                      StatusChip(label: groupName!, color: HaloColors.info),
                     ],
                   ],
                 ),
+              ),
+              if (!summary.isUntested) ...[
                 const SizedBox(height: HaloMetrics.hairGap),
-                // The masked form, with the full address behind an explicit
-                // action. Printing the endpoint verbatim meant a screenshot of
-                // the app could carry a working subscription token.
+                _LatencyLine(summary: summary),
+              ],
+              if (failed)
+                // The reason has to be reachable: "更新失败" without a message
+                // leaves the user with no way to tell a dead URL from a
+                // certificate problem.
                 InkWell(
-                  onTap: profile.hasHiddenUrlParts ? onShowUrl : null,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          '${profile.displayUrl} · $nodeCount 个节点 · '
-                          '上次更新 ${formatDateTime(profile.lastUpdatedAtMs)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(color: p.textSecondary),
-                        ),
-                      ),
-                      if (profile.hasHiddenUrlParts) ...[
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.visibility_outlined,
-                          size: 11,
-                          color: p.textTertiary,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (!summary.isUntested) ...[
-                  const SizedBox(height: HaloMetrics.hairGap),
-                  _LatencyLine(summary: summary),
-                ],
-                if (failed)
-                  // The reason has to be reachable: "更新失败" without a message
-                  // leaves the user with no way to tell a dead URL from a
-                  // certificate problem.
-                  InkWell(
-                    onTap: onShowError,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        profile.lastError!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: haloAdapt(context, HaloColors.danger),
-                          decoration: TextDecoration.underline,
-                        ),
+                  onTap: onShowError,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      profile.lastError!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: haloAdapt(context, HaloColors.danger),
+                        decoration: TextDecoration.underline,
                       ),
                     ),
                   ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          // A bare switch next to a 正常 badge read as "disable this
-          // subscription", but it only controls auto-update. The label states
-          // what the switch actually does and its current position; the tooltip
-          // is now a supplement rather than the only explanation.
-          Tooltip(
-            message: profile.autoUpdate
-                ? '每 ${profile.updateIntervalMinutes} 分钟自动获取一次；'
-                      '关闭后仍可手动点「更新」'
-                : '不自动更新，只能手动点「更新」',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '自动更新',
-                  style: TextStyle(fontSize: 11, color: p.textSecondary),
                 ),
-                const SizedBox(width: 6),
-                HaloSwitch(
-                  value: profile.enabled && profile.autoUpdate,
-                  semanticLabel: '自动更新',
-                  onChanged: onToggleAuto,
+            ],
+          ),
+        ),
+      ],
+    );
+    final actions = Wrap(
+      spacing: HaloMetrics.lineGap,
+      runSpacing: HaloMetrics.lineGap,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        // A bare switch next to a 正常 badge read as "disable this
+        // subscription", but it only controls auto-update. The label states
+        // what the switch actually does and its current position; the tooltip
+        // is now a supplement rather than the only explanation.
+        Tooltip(
+          message: profile.autoUpdate
+              ? '每 ${profile.updateIntervalMinutes} 分钟自动获取一次；'
+                    '关闭后仍可手动点「更新」'
+              : '不自动更新，只能手动点「更新」',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '自动更新',
+                style: TextStyle(fontSize: 11, color: p.textSecondary),
+              ),
+              const SizedBox(width: 6),
+              HaloSwitch(
+                value: profile.enabled && profile.autoUpdate,
+                semanticLabel: '自动更新',
+                onChanged: onToggleAuto,
+              ),
+            ],
+          ),
+        ),
+        // Only remote rows have something to fetch, so only they get the
+        // toggle; showing it on 本地 would imply a download that can never
+        // happen.
+        //
+        // An icon toggle rather than a labelled switch: the row already carries
+        // a switch with a label and a 更新 button plus three icons, and at
+        // 590px logical the labelled version overflowed the row by 14px. The
+        // tooltip and the filled/hollow glyph carry the state instead.
+        if (remote) ...[
+          // Three states have to be distinguishable at a glance:
+          //  * on        — the user chose the proxy
+          //  * off       — the user chose direct
+          //  * automatic — no choice stored; the host policy decides, so a
+          //                GitHub row is proxied and everything else is direct
+          // Rendering "automatic" as a plain off switch would make the row
+          // disagree with what the next update actually does.
+          Builder(
+            builder: (context) {
+              final auto = profile.useProxy == null;
+              final effective = profile.useProxyFor(profile.url);
+              final label = auto
+                  ? (effective
+                        ? '更新时经代理（自动：该来源默认走代理，点击改为强制直连）'
+                        : '更新时直连（自动：该来源默认直连，点击改为经代理）')
+                  : (effective
+                        ? '更新时经代理（已手动设定，点击改为直连）'
+                        : '更新时直连（已手动设定，点击改为经代理）');
+              return IconButton(
+                key: ValueKey('sub-proxy-${profile.id}'),
+                onPressed: busy ? null : () => onToggleProxy(!effective),
+                tooltip: label,
+                iconSize: 16,
+                visualDensity: VisualDensity.compact,
+                isSelected: effective,
+                icon: Icon(
+                  effective ? Icons.vpn_lock : Icons.vpn_lock_outlined,
+                  color: auto
+                      ? (effective ? p.accent : p.textTertiary)
+                      : (effective ? p.accent : p.textSecondary),
                 ),
-              ],
-            ),
-          ),
-          // Only remote rows have something to fetch, so only they get the
-          // toggle; showing it on 本地 would imply a download that can never
-          // happen.
-          //
-          // An icon toggle rather than a labelled switch: the row already carries
-          // a switch with a label and a 更新 button plus three icons, and at
-          // 590px logical the labelled version overflowed the row by 14px. The
-          // tooltip and the filled/hollow glyph carry the state instead.
-          if (remote) ...[
-            const SizedBox(width: 4),
-            // Three states have to be distinguishable at a glance:
-            //  * on        — the user chose the proxy
-            //  * off       — the user chose direct
-            //  * automatic — no choice stored; the host policy decides, so a
-            //                GitHub row is proxied and everything else is direct
-            // Rendering "automatic" as a plain off switch would make the row
-            // disagree with what the next update actually does.
-            Builder(
-              builder: (context) {
-                final auto = profile.useProxy == null;
-                final effective = profile.useProxyFor(profile.url);
-                final label = auto
-                    ? (effective
-                          ? '更新时经代理（自动：该来源默认走代理，点击改为强制直连）'
-                          : '更新时直连（自动：该来源默认直连，点击改为经代理）')
-                    : (effective
-                          ? '更新时经代理（已手动设定，点击改为直连）'
-                          : '更新时直连（已手动设定，点击改为经代理）');
-                return IconButton(
-                  key: ValueKey('sub-proxy-${profile.id}'),
-                  onPressed: busy ? null : () => onToggleProxy(!effective),
-                  tooltip: label,
-                  iconSize: 16,
-                  visualDensity: VisualDensity.compact,
-                  isSelected: effective,
-                  icon: Icon(
-                    effective ? Icons.vpn_lock : Icons.vpn_lock_outlined,
-                    color: auto
-                        ? (effective ? p.accent : p.textTertiary)
-                        : (effective ? p.accent : p.textSecondary),
-                  ),
-                );
-              },
-            ),
-          ],
-          const SizedBox(width: 6),
-          Tooltip(
-            // The row's own 更新 button uses the same decision the batch does;
-            // saying it here is the only way to check it without watching the
-            // proxy's connection list.
-            message:
-                '更新：${profile.useProxyFor(profile.url) ? '经代理' : '直连'}'
-                '${profile.useProxy == null ? '（自动）' : ''}',
-            child: TextButton.icon(
-              key: ValueKey('sub-update-${profile.id}'),
-              onPressed: onUpdate,
-              icon: updating
-                  ? const SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 1.6),
-                    )
-                  : const Icon(Icons.refresh, size: 15),
-              label: Text(updating ? '更新中' : '更新'),
-              style: _compactTextButton,
-            ),
-          ),
-          IconButton(
-            key: ValueKey('sub-group-${profile.id}'),
-            onPressed: busy ? null : onMoveToGroup,
-            tooltip: groupName == null ? '移动到集合' : '移动到其他集合',
-            iconSize: 16,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.drive_file_move_outline),
-          ),
-          IconButton(
-            onPressed: busy ? null : onEdit,
-            tooltip: '编辑订阅',
-            iconSize: 16,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.edit_outlined),
-          ),
-          IconButton(
-            onPressed: busy ? null : onDelete,
-            tooltip: remote ? '删除订阅及其节点' : '删除订阅',
-            iconSize: 16,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              Icons.delete_outline,
-              color: haloAdapt(context, HaloColors.danger),
-            ),
+              );
+            },
           ),
         ],
+        Tooltip(
+          // The row's own 更新 button uses the same decision the batch does;
+          // saying it here is the only way to check it without watching the
+          // proxy's connection list.
+          message:
+              '更新：${profile.useProxyFor(profile.url) ? '经代理' : '直连'}'
+              '${profile.useProxy == null ? '（自动）' : ''}',
+          child: TextButton.icon(
+            key: ValueKey('sub-update-${profile.id}'),
+            onPressed: onUpdate,
+            icon: updating
+                ? const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 1.6),
+                  )
+                : const Icon(Icons.refresh, size: 15),
+            label: Text(updating ? '更新中' : '更新'),
+            style: _compactTextButton,
+          ),
+        ),
+        IconButton(
+          key: ValueKey('sub-group-${profile.id}'),
+          onPressed: busy ? null : onMoveToGroup,
+          tooltip: groupName == null ? '移动到集合' : '移动到其他集合',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.drive_file_move_outline),
+        ),
+        IconButton(
+          onPressed: busy ? null : onEdit,
+          tooltip: '编辑订阅',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.edit_outlined),
+        ),
+        IconButton(
+          onPressed: busy ? null : onDelete,
+          tooltip: remote ? '删除订阅及其节点' : '删除订阅',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+            Icons.delete_outline,
+            color: haloAdapt(context, HaloColors.danger),
+          ),
+        ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: HaloMetrics.compactPadding,
+        vertical: HaloMetrics.blockGap,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < HaloMetrics.listBreakpoint) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                details,
+                const SizedBox(height: HaloMetrics.blockGap),
+                actions,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: details),
+              const SizedBox(width: HaloMetrics.blockGap),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * 0.55,
+                ),
+                child: actions,
+              ),
+            ],
+          );
+        },
       ),
     );
   }

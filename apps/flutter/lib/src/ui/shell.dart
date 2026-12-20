@@ -91,11 +91,13 @@ class HaloSidebar extends StatelessWidget {
     return AnimatedContainer(
       duration: HaloMetrics.fastDuration,
       curve: HaloMetrics.fastCurve,
-      width: collapsed
+      width: compact
+          ? HaloMetrics.drawerWidth
+          : collapsed
           ? HaloMetrics.sidebarCollapsedWidth
           : HaloMetrics.sidebarWidth,
       decoration: BoxDecoration(
-        color: p.canvas,
+        color: p.card,
         border: Border(right: BorderSide(color: p.border)),
       ),
       child: Column(
@@ -112,7 +114,12 @@ class HaloSidebar extends StatelessWidget {
                 6,
               ),
               children: [
-                for (final page in HaloPage.values)
+                for (final page in HaloPage.values) ...[
+                  if (page == HaloPage.test || page == HaloPage.settings)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      child: Divider(),
+                    ),
                   HaloNavItem(
                     key: ValueKey('nav-${page.name}'),
                     page: page,
@@ -122,6 +129,7 @@ class HaloSidebar extends StatelessWidget {
                     compact: touch,
                     onTap: () => onSelect(page),
                   ),
+                ],
               ],
             ),
           ),
@@ -212,7 +220,7 @@ class _BrandBar extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 15,
                 fontWeight: FontWeight.w600,
                 color: palette.textPrimary,
               ),
@@ -261,7 +269,7 @@ class HaloNavItem extends StatefulWidget {
   /// Icon-only rail: the label is kept in the tooltip and semantics only.
   final bool collapsed;
 
-  /// Touch-sized row (44px) instead of the desktop 34px row.
+  /// 触摸导航项使用 48 像素高度。
   final bool compact;
 
   @override
@@ -311,9 +319,10 @@ class _HaloNavItemState extends State<HaloNavItem> {
             label: widget.page.label,
             selected: selected,
             button: true,
-            child: GestureDetector(
+            child: InkWell(
               onTap: widget.onTap,
-              behavior: HitTestBehavior.opaque,
+              borderRadius: BorderRadius.circular(HaloMetrics.radius),
+              onHover: (hovered) => setState(() => _hovered = hovered),
               child: AnimatedContainer(
                 duration: HaloMetrics.fastDuration,
                 curve: HaloMetrics.fastCurve,
@@ -325,7 +334,12 @@ class _HaloNavItemState extends State<HaloNavItem> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    Icon(widget.page.icon, size: 18, color: foreground),
+                    if (selected)
+                      Positioned(
+                        left: 1,
+                        child: Container(width: 3, height: 18, color: p.accent),
+                      ),
+                    Icon(widget.page.icon, size: 19, color: foreground),
                     if (attentionDot != null)
                       Positioned(top: 8, right: 8, child: attentionDot),
                   ],
@@ -378,7 +392,7 @@ class _HaloNavItemState extends State<HaloNavItem> {
                   ),
                   Icon(
                     widget.page.icon,
-                    size: widget.compact ? 18 : 16,
+                    size: widget.compact ? 21 : 18,
                     color: foreground,
                   ),
                   const SizedBox(width: 10),
@@ -405,6 +419,82 @@ class _HaloNavItemState extends State<HaloNavItem> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Android 竖屏保留四个常用入口，其他页面通过抽屉访问。
+class HaloBottomBar extends StatelessWidget {
+  const HaloBottomBar({
+    super.key,
+    required this.current,
+    required this.onSelect,
+    required this.onMore,
+    required this.vpnLabel,
+    required this.started,
+  });
+
+  final HaloPage current;
+  final ValueChanged<HaloPage> onSelect;
+  final VoidCallback onMore;
+  final String vpnLabel;
+  final bool started;
+
+  static const pages = [
+    HaloPage.overview,
+    HaloPage.subscriptions,
+    HaloPage.nodes,
+    HaloPage.routing,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = HaloPalette.of(context);
+    final index = pages.indexOf(current);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: NavigationBar(
+          height: 64,
+          elevation: 0,
+          backgroundColor: p.card,
+          indicatorColor: p.accentSubtle,
+          selectedIndex: index < 0 ? pages.length : index,
+          onDestinationSelected: (i) =>
+              i == pages.length ? onMore() : onSelect(pages[i]),
+          destinations: [
+            for (final page in pages)
+              NavigationDestination(
+                key: ValueKey('tab-${page.name}'),
+                icon: Badge(
+                  isLabelVisible: page == HaloPage.overview && started,
+                  backgroundColor: haloAdapt(context, HaloColors.success),
+                  child: Icon(
+                    page.icon,
+                    size: 21,
+                    color: current == page ? p.accent : p.textSecondary,
+                  ),
+                ),
+                label: page.label,
+                tooltip: page == HaloPage.overview
+                    ? '总览 · VPN $vpnLabel'
+                    : page.label,
+              ),
+            NavigationDestination(
+              key: const ValueKey('open-drawer'),
+              icon: Icon(
+                Icons.more_horiz,
+                color: index < 0 ? p.accent : p.textSecondary,
+              ),
+              label: '更多',
+              tooltip: '打开导航',
+            ),
+          ],
         ),
       ),
     );

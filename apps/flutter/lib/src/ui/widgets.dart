@@ -16,18 +16,21 @@ import '../theme.dart';
 /// semantic colours through [HaloColors.adapt], which is what keeps the light
 /// and dark themes honest.
 
-/// A Fluent card: 8px corners, one hairline stroke, and a shadow light enough
-/// that it only lifts the card off the canvas.
+/// 卡片可在标题前显示图标，状态卡可指定背景色。
 class SectionCard extends StatelessWidget {
   const SectionCard({
     super.key,
     this.title,
+    this.icon,
+    this.tint,
     this.trailing,
     required this.child,
     this.padding = const EdgeInsets.all(12),
   });
 
   final String? title;
+  final IconData? icon;
+  final Color? tint;
   final Widget? trailing;
   final Widget child;
   final EdgeInsets padding;
@@ -45,7 +48,9 @@ class SectionCard extends StatelessWidget {
         boxShadow: haloCardShadow(p),
       ),
       child: Material(
-        color: p.card,
+        color: tint == null
+            ? p.card
+            : Color.alphaBlend(tint!.withValues(alpha: 0.07), p.card),
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
@@ -62,6 +67,10 @@ class SectionCard extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: HaloMetrics.blockGap),
                   child: Row(
                     children: [
+                      if (icon != null) ...[
+                        Icon(icon, size: 18, color: p.accent),
+                        const SizedBox(width: HaloMetrics.blockGap),
+                      ],
                       Expanded(
                         child: Text(
                           title!,
@@ -235,12 +244,16 @@ class HaloFilterChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? p.accent : p.textSecondary,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? p.accent : p.textSecondary,
+                  ),
                 ),
               ),
               if (count != null) ...[
@@ -289,7 +302,8 @@ class EmptyState extends StatelessWidget {
     final p = HaloPalette.of(context);
     final text = Theme.of(context).textTheme;
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
+        primary: false,
         padding: EdgeInsets.symmetric(
           horizontal: 24,
           vertical: compact ? 12 : 20,
@@ -297,16 +311,22 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: compact ? 28 : 36, color: p.textTertiary),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: p.accentSubtle,
+                shape: BoxShape.circle,
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(compact ? 7 : 14),
+                child: Icon(icon, size: compact ? 20 : 30, color: p.accent),
+              ),
+            ),
             SizedBox(height: compact ? 6 : 10),
             if (title != null) ...[
               Text(
                 title!,
                 textAlign: TextAlign.center,
-                style: text.titleSmall?.copyWith(
-                  fontSize: 13.5,
-                  color: p.textPrimary,
-                ),
+                style: compact ? text.titleSmall : text.titleMedium,
               ),
               const SizedBox(height: 3),
             ],
@@ -455,7 +475,9 @@ class _HaloDropdownStyle {
       inset: insetValue,
       radius: HaloMetrics.radius,
       textStyle: TextStyle(fontSize: fontSize, color: p.textPrimary),
-      rowHeight: rowHeightValue,
+      rowHeight: haloTouchPlatform(context)
+          ? HaloMetrics.touchTarget
+          : rowHeightValue,
       hover: p.cardHover,
     );
   }
@@ -588,7 +610,7 @@ class _HaloDropdownState<T> extends State<HaloDropdown<T>> {
           child: CompositedTransformTarget(
             link: _link,
             child: Container(
-              height: HaloMetrics.controlHeight,
+              height: style.rowHeight,
               padding: EdgeInsets.symmetric(horizontal: style.inset),
               decoration: BoxDecoration(
                 color: _hovered && _enabled ? p.cardHover : style.fill,
@@ -1292,31 +1314,37 @@ class _HaloSwitchState extends State<HaloSwitch> {
         onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           onTap: _enabled ? () => widget.onChanged!(!on) : null,
-          child: AnimatedContainer(
-            duration: HaloMetrics.fastDuration,
-            curve: HaloMetrics.fastCurve,
-            width: 40,
-            height: 20,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: track,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: border),
-            ),
-            child: AnimatedAlign(
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: haloTouchPlatform(context)
+                ? const EdgeInsets.symmetric(vertical: 14, horizontal: 4)
+                : EdgeInsets.zero,
+            child: AnimatedContainer(
               duration: HaloMetrics.fastDuration,
-              curve: HaloMetrics.mediumCurve,
-              alignment: on ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: !_enabled
-                      ? p.textTertiary
-                      : on
-                      ? Colors.white
-                      : p.textSecondary,
+              curve: HaloMetrics.fastCurve,
+              width: 40,
+              height: 20,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: track,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: border),
+              ),
+              child: AnimatedAlign(
+                duration: HaloMetrics.fastDuration,
+                curve: HaloMetrics.mediumCurve,
+                alignment: on ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: !_enabled
+                        ? p.textTertiary
+                        : on
+                        ? Colors.white
+                        : p.textSecondary,
+                  ),
                 ),
               ),
             ),
@@ -1502,7 +1530,7 @@ class _SegmentState extends State<_Segment> {
               color: !enabled
                   ? p.textTertiary
                   : selected
-                  ? p.textPrimary
+                  ? p.accent
                   : p.textSecondary,
             ),
           ),

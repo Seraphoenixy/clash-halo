@@ -198,42 +198,34 @@ class _LogsPageState extends State<LogsPage> {
       title: '日志',
       subtitle: '最多保留 $_maxLines 行；日志已脱敏，不包含密码或令牌',
       actions: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // The reference design has one switch and one segmented control;
-            // this page used a bare Material Switch, which renders at a
-            // different size from every other switch in the app.
-            // Label before control, left to right, like every other row on
-            // this page: the switch used to sit to the left of its own label.
-            const Text('跟随', style: TextStyle(fontSize: 11.5)),
-            const SizedBox(width: 6),
-            HaloSwitch(
-              value: _follow,
-              semanticLabel: '跟随最新',
-              onChanged: (v) => setState(() => _follow = v),
-            ),
-            const SizedBox(width: 12),
-            HaloDropdown<String?>(
-              key: const ValueKey('log-level-filter'),
-              width: 150,
-              value: _levelFilter,
-              hint: '全部级别',
-              items: const [
-                (null, '全部级别'),
-                ('info', 'info'),
-                ('warn', 'warn'),
-                ('error', 'error'),
-              ],
-              onChanged: (v) => setState(() => _levelFilter = v),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: () => setState(_lines.clear),
-              icon: const Icon(Icons.delete_sweep_outlined, size: 15),
-              label: const Text('清空显示'),
-            ),
+        // The reference design has one switch and one segmented control;
+        // this page used a bare Material Switch, which renders at a
+        // different size from every other switch in the app.
+        // Label before control, left to right, like every other row on
+        // this page: the switch used to sit to the left of its own label.
+        const Text('跟随', style: TextStyle(fontSize: 11.5)),
+        HaloSwitch(
+          value: _follow,
+          semanticLabel: '跟随最新',
+          onChanged: (v) => setState(() => _follow = v),
+        ),
+        HaloDropdown<String?>(
+          key: const ValueKey('log-level-filter'),
+          width: 150,
+          value: _levelFilter,
+          hint: '全部级别',
+          items: const [
+            (null, '全部级别'),
+            ('info', 'info'),
+            ('warn', 'warn'),
+            ('error', 'error'),
           ],
+          onChanged: (v) => setState(() => _levelFilter = v),
+        ),
+        OutlinedButton.icon(
+          onPressed: () => setState(_lines.clear),
+          icon: const Icon(Icons.delete_sweep_outlined, size: 15),
+          label: const Text('清空显示'),
         ),
       ],
       child: Column(
@@ -292,17 +284,23 @@ class _LogsPageState extends State<LogsPage> {
                           : '后台服务写入的日志会实时出现在这里。',
                       icon: Icons.receipt_long_outlined,
                     )
-                  : Scrollbar(
-                      controller: _scroll,
-                      child: ListView.builder(
-                        controller: _scroll,
-                        itemCount: visible.length,
-                        itemExtent: 22,
-                        itemBuilder: (context, index) {
-                          final line = visible[index];
-                          return _LogRow(line: line);
-                        },
-                      ),
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compact =
+                            constraints.maxWidth < HaloMetrics.listBreakpoint;
+                        return Scrollbar(
+                          controller: _scroll,
+                          child: ListView.builder(
+                            controller: _scroll,
+                            itemCount: visible.length,
+                            itemExtent: compact ? null : 22,
+                            itemBuilder: (context, index) {
+                              final line = visible[index];
+                              return _LogRow(line: line, compact: compact);
+                            },
+                          ),
+                        );
+                      },
                     ),
             ),
           ),
@@ -313,20 +311,57 @@ class _LogsPageState extends State<LogsPage> {
 }
 
 class _LogRow extends StatelessWidget {
-  const _LogRow({required this.line});
+  const _LogRow({required this.line, required this.compact});
+  final bool compact;
 
   final LogEntry line;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final p = HaloPalette.of(context);
     final color = switch (line.level.toLowerCase()) {
-      'error' => HaloColors.danger,
-      'warn' => HaloColors.warning,
-      'debug' =>
-        dark ? HaloColors.darkTextSecondary : HaloColors.lightTextSecondary,
-      _ => dark ? HaloColors.darkTextPrimary : HaloColors.lightTextPrimary,
+      'error' => haloAdapt(context, HaloColors.danger),
+      'warn' => haloAdapt(context, HaloColors.warning),
+      'debug' => p.textSecondary,
+      _ => p.textPrimary,
     };
+    if (compact) {
+      final text = Theme.of(context).textTheme;
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.border)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: HaloMetrics.compactPadding,
+            vertical: HaloMetrics.blockGap,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(formatTime(line.atMs), style: text.bodySmall),
+                  const SizedBox(width: HaloMetrics.blockGap),
+                  Text(
+                    line.level.toUpperCase(),
+                    style: text.labelSmall?.copyWith(color: color),
+                  ),
+                ],
+              ),
+              const SizedBox(height: HaloMetrics.lineGap),
+              Text(
+                line.message,
+                style: text.bodyMedium?.copyWith(
+                  color: color,
+                  fontFamily: 'Consolas',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: Row(
@@ -336,9 +371,7 @@ class _LogRow extends StatelessWidget {
             style: TextStyle(
               fontSize: 11,
               fontFamily: 'Consolas',
-              color: dark
-                  ? HaloColors.darkTextSecondary
-                  : HaloColors.lightTextSecondary,
+              color: p.textSecondary,
             ),
           ),
           const SizedBox(width: 8),

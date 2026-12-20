@@ -34,26 +34,26 @@ abstract final class HaloColors {
   static const primarySubtleDark = Color(0xFF342A4E);
 
   // ---- neutrals, light -------------------------------------------------
-  static const lightBackground = Color(0xFFF3F3F3);
+  static const lightBackground = Color(0xFFF4F5FA);
   static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurfaceAlt = Color(0xFFF7F7F7);
-  static const lightSurfacePressed = Color(0xFFEDEDED);
-  static const lightBorder = Color(0xFFE5E5E5);
-  static const lightBorderStrong = Color(0xFFD6D6D6);
-  static const lightTextPrimary = Color(0xFF1B1B1B);
-  static const lightTextSecondary = Color(0xFF616161);
-  static const lightTextTertiary = Color(0xFF8A8A8A);
+  static const lightSurfaceAlt = Color(0xFFF7F7FC);
+  static const lightSurfacePressed = Color(0xFFEAEBF3);
+  static const lightBorder = Color(0xFFE1E3EE);
+  static const lightBorderStrong = Color(0xFFCDD0DF);
+  static const lightTextPrimary = Color(0xFF202337);
+  static const lightTextSecondary = Color(0xFF565D74);
+  static const lightTextTertiary = Color(0xFF71778C);
 
   // ---- neutrals, dark --------------------------------------------------
-  static const darkBackground = Color(0xFF1F1F1F);
-  static const darkSurface = Color(0xFF2A2A2A);
-  static const darkSurfaceAlt = Color(0xFF323232);
-  static const darkSurfacePressed = Color(0xFF383838);
-  static const darkBorder = Color(0xFF3D3D3D);
-  static const darkBorderStrong = Color(0xFF4A4A4A);
-  static const darkTextPrimary = Color(0xFFF2F2F2);
-  static const darkTextSecondary = Color(0xFFB4B4B4);
-  static const darkTextTertiary = Color(0xFF8C8C8C);
+  static const darkBackground = Color(0xFF171822);
+  static const darkSurface = Color(0xFF222431);
+  static const darkSurfaceAlt = Color(0xFF2B2E3E);
+  static const darkSurfacePressed = Color(0xFF34384A);
+  static const darkBorder = Color(0xFF393D51);
+  static const darkBorderStrong = Color(0xFF4D536C);
+  static const darkTextPrimary = Color(0xFFF2F3FB);
+  static const darkTextSecondary = Color(0xFFBDC2D6);
+  static const darkTextTertiary = Color(0xFF969DB6);
 
   // ---- semantic, light -------------------------------------------------
   static const success = Color(0xFF107C10);
@@ -150,7 +150,7 @@ class HaloPalette {
     accent: HaloColors.primary,
     accentSubtle: HaloColors.primarySubtleLight,
     onAccent: Colors.white,
-    shadow: Color(0x14000000),
+    shadow: Color(0x0D252046),
   );
 
   static const _dark = HaloPalette(
@@ -193,11 +193,15 @@ Color haloAdapt(BuildContext context, Color color) =>
 bool haloTouchPlatform(BuildContext context) =>
     Platform.isAndroid || Platform.isIOS || Platform.isFuchsia;
 
-/// Fluent geometry. Controls are 4px, containers 8px, and the two header bands
+/// Fluent geometry. Controls are 6px, containers 12px, and the two header bands
 /// share one height so the sidebar divider lines up with the page header.
 abstract final class HaloMetrics {
-  static const radius = 4.0;
-  static const radiusCard = 8.0;
+  static const radius = 6.0;
+  static const radiusCard = 12.0;
+  static const compactPadding = 12.0;
+  static const listBreakpoint = 600.0;
+  static const dashboardWidth = 1240.0;
+  static const drawerWidth = 272.0;
 
   static const sidebarWidth = 200.0;
 
@@ -280,10 +284,10 @@ abstract final class HaloMetrics {
   static const touchTarget = 48.0;
 
   /// Navigation item height; slightly taller than a control so the list breathes.
-  static const navItemHeight = 34.0;
+  static const navItemHeight = 38.0;
 
   /// Touch-sized navigation row for narrow layouts and the drawer.
-  static const mobileNavItemHeight = 44.0;
+  static const mobileNavItemHeight = 48.0;
 
   /// Fluent's easing pair. Hover/press feedback is short; larger transitions
   /// stay under 250ms so the UI never feels sluggish.
@@ -320,7 +324,7 @@ TextStyle haloMetricStyle(
 /// Card elevation. Fluent keeps depth subtle: a 1px stroke does most of the
 /// work and the shadow only separates the card from the canvas.
 List<BoxShadow> haloCardShadow(HaloPalette palette) => [
-  BoxShadow(color: palette.shadow, blurRadius: 4, offset: const Offset(0, 1)),
+  BoxShadow(color: palette.shadow, blurRadius: 8, offset: const Offset(0, 2)),
 ];
 
 ThemeData buildHaloTheme(Brightness brightness) {
@@ -329,7 +333,9 @@ ThemeData buildHaloTheme(Brightness brightness) {
     brightness: brightness,
     primary: p.accent,
     onPrimary: p.onAccent,
-    secondary: HaloColors.primaryHover,
+    secondary: p.accent,
+    secondaryContainer: p.accentSubtle,
+    onSecondaryContainer: p.accent,
     onSecondary: Colors.white,
     error: HaloColors.adapt(HaloColors.danger, p.isDark),
     onError: Colors.white,
@@ -340,7 +346,17 @@ ThemeData buildHaloTheme(Brightness brightness) {
     outlineVariant: p.border,
   );
 
-  final text = _textTheme(p);
+  final desktopText = _textTheme(p);
+  final text = Platform.isAndroid || Platform.isIOS
+      ? desktopText.copyWith(
+          titleLarge: desktopText.titleLarge?.copyWith(fontSize: 20),
+          titleMedium: desktopText.titleMedium?.copyWith(fontSize: 16),
+          titleSmall: desktopText.titleSmall?.copyWith(fontSize: 14),
+          bodyLarge: desktopText.bodyLarge?.copyWith(fontSize: 14),
+          bodyMedium: desktopText.bodyMedium?.copyWith(fontSize: 14),
+          bodySmall: desktopText.bodySmall?.copyWith(fontSize: 12.5),
+        )
+      : desktopText;
   final base = ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -630,7 +646,7 @@ ButtonStyle _accentButton(HaloPalette p, TextTheme text) {
           : HaloColors.primary,
     ),
     foregroundColor: WidgetStateProperty.resolveWith(
-      (s) => s.contains(WidgetState.disabled) ? p.textTertiary : Colors.white,
+      (s) => s.contains(WidgetState.disabled) ? p.textTertiary : p.onAccent,
     ),
     elevation: const WidgetStatePropertyAll(0),
     shape: WidgetStatePropertyAll(

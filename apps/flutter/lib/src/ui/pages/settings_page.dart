@@ -614,6 +614,7 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           SectionCard(
             title: '代理与内核',
+            icon: Icons.tune,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -719,6 +720,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: HaloMetrics.cardGap),
           SectionCard(
             title: '运行方式',
+            icon: Icons.power_settings_new,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -758,6 +760,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: HaloMetrics.cardGap),
           SectionCard(
             title: '界面',
+            icon: Icons.palette_outlined,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -795,6 +798,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: HaloMetrics.cardGap),
           SectionCard(
             title: '数据与诊断',
+            icon: Icons.storage,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -878,6 +882,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: HaloMetrics.cardGap),
           SectionCard(
             title: '关于',
+            icon: Icons.info_outline,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -904,6 +909,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: HaloMetrics.cardGap),
           SectionCard(
             title: '退出后台代理',
+            icon: Icons.logout,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -979,12 +985,28 @@ class _SettingField extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth < 480) {
+          if (trailing is HaloSwitch || trailing is OutlinedButton) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: labelWidget),
+                    const SizedBox(width: 8),
+                    trailing,
+                  ],
+                ),
+                const SizedBox(height: HaloMetrics.lineGap),
+                hintWidget,
+              ],
+            );
+          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               labelWidget,
               const SizedBox(height: HaloMetrics.blockGap),
-              Align(alignment: Alignment.centerRight, child: trailing),
+              trailing,
               const SizedBox(height: HaloMetrics.lineGap),
               hintWidget,
             ],

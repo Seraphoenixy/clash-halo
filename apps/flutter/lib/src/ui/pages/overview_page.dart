@@ -298,6 +298,7 @@ class _OverviewPageState extends State<OverviewPage> {
     final snap = c.snapshot;
     return HaloPageScaffold(
       title: '总览',
+      maxContentWidth: HaloMetrics.dashboardWidth,
       // A description of the page, not a third copy of the next step.
       //
       // The connection state was stated here, in the sidebar and in the status
@@ -324,7 +325,6 @@ class _OverviewPageState extends State<OverviewPage> {
           icon: const Icon(Icons.refresh, size: 15),
           label: const Text('刷新'),
         ),
-        const SizedBox(width: 8),
         IconButton(
           onPressed: _openCardSettings,
           tooltip: '选择要显示的卡片',
@@ -445,8 +445,10 @@ class _OverviewPageState extends State<OverviewPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Expanded(child: left),
-                            const SizedBox(width: HaloMetrics.cardGap),
-                            Expanded(child: right ?? const SizedBox.shrink()),
+                            if (right != null) ...[
+                              const SizedBox(width: HaloMetrics.cardGap),
+                              Expanded(child: right),
+                            ],
                           ],
                         ),
                       ),
@@ -532,6 +534,7 @@ class _CoreCard extends StatelessWidget {
         : (snapshot.corePid == 0 ? '—' : '${snapshot.corePid}');
     return SectionCard(
       title: '代理内核',
+      icon: Icons.memory,
       trailing: StatusChip(
         label: coreStateLabel(state),
         color: coreStateColor(state),
@@ -643,6 +646,7 @@ class _ProxyCard extends StatelessWidget {
       title: '系统代理',
       trailing: StatusChip(
         label: on ? '已开启' : '已关闭',
+        icon: Icons.lan_outlined,
         color: on ? HaloColors.success : HaloColors.lightTextSecondary,
       ),
       child: Column(
@@ -680,23 +684,24 @@ class _ProxyCard extends StatelessWidget {
             children: [
               Text('分流模式', style: text.bodySmall),
               const SizedBox(width: 12),
-              const Spacer(),
-              // A fixed width: the selector is a three-segment control, and
-              // letting it fill the card turned it into a two-metre bar with
-              // 8px labels floating in it.
-              SizedBox(
-                width: 216,
-                child: HaloSelector<ProxyMode>(
-                  options: const [
-                    (ProxyMode.rule, '规则'),
-                    (ProxyMode.global, '全局'),
-                    (ProxyMode.direct, '直连'),
-                  ],
-                  value: snapshot.mode,
-                  enabled: controller.connected && !busy,
-                  onChanged: controller.connected && !busy
-                      ? (mode) => _guard(() => controller.setMode(mode))
-                      : null,
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                    width: 216,
+                    child: HaloSelector<ProxyMode>(
+                      options: const [
+                        (ProxyMode.rule, '规则'),
+                        (ProxyMode.global, '全局'),
+                        (ProxyMode.direct, '直连'),
+                      ],
+                      value: snapshot.mode,
+                      enabled: controller.connected && !busy,
+                      onChanged: controller.connected && !busy
+                          ? (mode) => _guard(() => controller.setMode(mode))
+                          : null,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -717,6 +722,7 @@ class _StatusCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionCard(
       title: '运行信息',
+      icon: Icons.info_outline,
       child: _Facts(
         columns: columns,
         items: [
@@ -883,6 +889,8 @@ class _CurrentNodeCard extends StatelessWidget {
 
     return SectionCard(
       title: '当前节点',
+      icon: Icons.dns_outlined,
+      tint: p.accent,
       trailing: TextButton(
         onPressed: onOpenNodes,
         style: TextButton.styleFrom(
@@ -925,7 +933,10 @@ class _CurrentNodeCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: text.bodySmall,
                 ),
-                const SizedBox(height: HaloMetrics.blockGap),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: HaloMetrics.cardGap),
+                  child: Divider(),
+                ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -997,6 +1008,7 @@ class _TrafficCard extends StatelessWidget {
     final down = HaloColors.adapt(HaloColors.success, p.isDark);
     return SectionCard(
       title: '实时流量',
+      icon: Icons.show_chart,
       child: !running
           ? const EmptyState(
               compact: true,
@@ -1048,19 +1060,23 @@ class _TrafficCard extends StatelessWidget {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          '代理连接 ${throughput.activeConnections}',
-                          style: text.labelSmall,
-                        ),
-                        const Spacer(),
-                        Text(
-                          '峰值 ↑${rateLabel(throughput.peakUp)} '
-                          '↓${rateLabel(throughput.peakDown)}',
-                          style: text.labelSmall,
-                        ),
-                      ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: HaloMetrics.blockGap,
+                        children: [
+                          Text(
+                            '代理连接 ${throughput.activeConnections}',
+                            style: text.labelSmall,
+                          ),
+                          Text(
+                            '峰值 ↑${rateLabel(throughput.peakUp)} '
+                            '↓${rateLabel(throughput.peakDown)}',
+                            style: text.labelSmall,
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: HaloMetrics.hairGap),
                     Text(
@@ -1145,6 +1161,7 @@ class _ExitCard extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return SectionCard(
       title: '出口信息',
+      icon: Icons.public,
       trailing: SizedBox(
         width: 28,
         height: 28,

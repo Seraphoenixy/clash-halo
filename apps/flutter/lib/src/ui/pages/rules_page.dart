@@ -233,9 +233,7 @@ class _RulesPageState extends State<RulesPage> {
             child: _draft.isEmpty
                 ? EmptyState(
                     title: '还没有规则',
-                    message:
-                        '添加规则后，匹配的流量会按你指定的方式走。\n'
-                        '例如把常访问的国内站点设为直连，避免绕一圈代理。',
+                    message: '添加规则后，匹配的流量将按规则直连或经代理转发。',
                     icon: Icons.alt_route_outlined,
                     action: OutlinedButton.icon(
                       onPressed: _busy ? null : _addRule,
@@ -440,40 +438,38 @@ class _RuleRow extends StatelessWidget {
     final p = HaloPalette.of(context);
     final dim = !rule.enabled;
     final direct = rule.action == RuleAction.direct;
+    final kind = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: p.pressed,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        rule.kind.label,
+        style: TextStyle(fontSize: 10.5, color: p.textSecondary),
+      ),
+    );
+    final value = Text(
+      // A rule-set value is an internal tag; show its readable label
+      // and keep the stored value visible for document comparison.
+      rule.kind == RuleKind.ruleSet ? _ruleSetLabel(rule.value) : rule.value,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontFamily: rule.kind == RuleKind.ruleSet ? null : 'Consolas',
+        color: dim ? p.textTertiary : p.textPrimary,
+        decoration: dim ? TextDecoration.lineThrough : null,
+      ),
+    );
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: p.pressed,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                rule.kind.label,
-                style: TextStyle(fontSize: 10.5, color: p.textSecondary),
-              ),
-            ),
+            kind,
             const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                // A rule-set value is an internal tag; show its readable label
-                // and keep the stored value visible for document comparison.
-                rule.kind == RuleKind.ruleSet
-                    ? _ruleSetLabel(rule.value)
-                    : rule.value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontFamily: rule.kind == RuleKind.ruleSet ? null : 'Consolas',
-                  color: dim ? p.textTertiary : p.textPrimary,
-                  decoration: dim ? TextDecoration.lineThrough : null,
-                ),
-              ),
-            ),
+            Flexible(child: value),
           ],
         ),
         if (rule.note.isNotEmpty)
@@ -586,12 +582,49 @@ class _RuleRow extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 520;
+        if (compact) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: HaloMetrics.compactPadding,
+              vertical: HaloMetrics.blockGap,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '${index + 1}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(width: HaloMetrics.blockGap),
+                    kind,
+                    const SizedBox(width: HaloMetrics.rowGap),
+                    status,
+                    const Spacer(),
+                    toggle,
+                    Builder(
+                      builder: (button) => IconButton(
+                        onPressed: busy ? null : () => showMore(button),
+                        tooltip: '更多规则操作',
+                        icon: const Icon(Icons.more_horiz),
+                      ),
+                    ),
+                  ],
+                ),
+                value,
+                if (rule.note.isNotEmpty)
+                  Text(rule.note, style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          );
+        }
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: Row(
             children: [
               SizedBox(
-                width: compact ? 22 : 26,
+                width: 26,
                 child: Text(
                   '${index + 1}',
                   style: TextStyle(fontSize: 11.5, color: p.textTertiary),
@@ -601,22 +634,10 @@ class _RuleRow extends StatelessWidget {
               status,
               const SizedBox(width: 4),
               toggle,
-              if (compact)
-                Builder(
-                  builder: (buttonContext) => IconButton(
-                    onPressed: busy ? null : () => showMore(buttonContext),
-                    tooltip: '更多规则操作',
-                    iconSize: 16,
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.more_horiz),
-                  ),
-                )
-              else ...[
-                up,
-                down,
-                edit,
-                remove,
-              ],
+              up,
+              down,
+              edit,
+              remove,
             ],
           ),
         );

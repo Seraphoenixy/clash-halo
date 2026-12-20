@@ -50,6 +50,7 @@ class HaloNextStepCard extends StatelessWidget {
       if (!intercepted) return const SizedBox.shrink();
       final success = HaloColors.adapt(HaloColors.success, p.isDark);
       return SectionCard(
+        tint: success,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
@@ -79,6 +80,7 @@ class HaloNextStepCard extends StatelessWidget {
       p.isDark,
     );
     return SectionCard(
+      tint: accent,
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       child: Row(
         children: [

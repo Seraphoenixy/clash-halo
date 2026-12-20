@@ -61,6 +61,7 @@ class TunCard extends StatelessWidget {
         message: message,
         child: StatusChip(
           label: tunStateLabel(state),
+          icon: Icons.shield_outlined,
           color: tunStateColor(state),
         ),
       ),
@@ -180,8 +181,7 @@ String tunHintText(RuntimeSnapshot snapshot, {required bool pending}) {
   }
   if (state == TunState.enabled) {
     final adapter = _nonEmpty(snapshot.tunAdapter);
-    return message ??
-        (adapter == null ? 'TUN 已启用。' : 'TUN 已启用：适配器 $adapter。');
+    return message ?? (adapter == null ? 'TUN 已启用。' : 'TUN 已启用：适配器 $adapter。');
   }
   return message ?? '首次启用会安装 TUN 服务并请求一次管理员授权，之后不再询问。';
 }
@@ -192,16 +192,15 @@ String tunHintText(RuntimeSnapshot snapshot, {required bool pending}) {
 /// said no, and the system-proxy mode keeps working.
 String tunErrorText(HaloError error) {
   final detail = _nonEmpty(error.detail);
-  final fallback = _nonEmpty(error.message) ?? HaloErrorCode.describe(error.code);
+  final fallback =
+      _nonEmpty(error.message) ?? HaloErrorCode.describe(error.code);
   return switch (error.code) {
-    HaloErrorCode.elevationDenied =>
-      '已取消管理员授权，TUN 未启用；系统代理模式不受影响。',
+    HaloErrorCode.elevationDenied => '已取消管理员授权，TUN 未启用；系统代理模式不受影响。',
     HaloErrorCode.tunUnavailable => 'TUN 不可用：${detail ?? fallback}',
     HaloErrorCode.configInvalid => '无法启用 TUN：${detail ?? fallback}',
     // An old host may still answer with the pre-implementation code; say so
     // rather than pretending the user refused anything.
-    HaloErrorCode.elevationRequired =>
-      '当前后台版本仍依赖旧的按需提权助手；请更新应用后重试。',
+    HaloErrorCode.elevationRequired => '当前后台版本仍依赖旧的按需提权助手；请更新应用后重试。',
     _ => 'TUN 操作失败：${detail ?? fallback}',
   };
 }

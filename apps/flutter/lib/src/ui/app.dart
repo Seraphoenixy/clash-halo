@@ -76,17 +76,22 @@ class _HaloAppState extends State<HaloApp> {
 
   @override
   Widget build(BuildContext context) {
-    final content = _buildContent();
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < HaloMetrics.drawerBreakpoint;
+        final phone =
+            compact &&
+            controller.isAndroid &&
+            MediaQuery.sizeOf(context).height >= 480;
+        final content = _buildContent(showStatus: !phone);
+        void openDrawer() => _scaffoldKey.currentState?.openDrawer();
         if (compact) {
           return Scaffold(
             key: _scaffoldKey,
             drawer: Drawer(
-              width: HaloMetrics.sidebarWidth,
+              width: HaloMetrics.drawerWidth,
+              backgroundColor: HaloPalette.of(context).card,
               child: SafeArea(
-                bottom: false,
                 child: _buildSidebar(
                   compact: true,
                   closeDrawer: true,
@@ -94,11 +99,23 @@ class _HaloAppState extends State<HaloApp> {
                 ),
               ),
             ),
+            bottomNavigationBar:
+                phone && MediaQuery.viewInsetsOf(context).bottom == 0
+                ? ValueListenableBuilder<int>(
+                    valueListenable: controller.runtimeRevision,
+                    builder: (context, _, _) => HaloBottomBar(
+                      current: _page,
+                      onSelect: _open,
+                      onMore: openDrawer,
+                      vpnLabel: controller.androidVpnLabel,
+                      started: controller.androidVpnStarted,
+                    ),
+                  )
+                : null,
             body: SafeArea(
-              child: HaloPageMenu(
-                onOpen: () => _scaffoldKey.currentState?.openDrawer(),
-                child: content,
-              ),
+              child: phone
+                  ? content
+                  : HaloPageMenu(onOpen: openDrawer, child: content),
             ),
           );
         }
@@ -165,7 +182,7 @@ class _HaloAppState extends State<HaloApp> {
     );
   }
 
-  Widget _buildContent() {
+  Widget _buildContent({required bool showStatus}) {
     return Column(
       children: [
         Expanded(
@@ -184,47 +201,48 @@ class _HaloAppState extends State<HaloApp> {
             ),
           ),
         ),
-        ValueListenableBuilder<int>(
-          valueListenable: controller.runtimeRevision,
-          builder: (context, _, _) => ValueListenableBuilder<int>(
-            // The strip shows 系统代理, which arrives on its own channel.
-            valueListenable: controller.proxyRevision,
+        if (showStatus)
+          ValueListenableBuilder<int>(
+            valueListenable: controller.runtimeRevision,
             builder: (context, _, _) => ValueListenableBuilder<int>(
-              valueListenable: controller.connectionRevision,
+              // The strip shows 系统代理, which arrives on its own channel.
+              valueListenable: controller.proxyRevision,
               builder: (context, _, _) => ValueListenableBuilder<int>(
-                valueListenable: controller.catalogRevision,
-                builder: (context, _, _) {
-                  final snap = controller.snapshot;
-                  final isAndroid = controller.isAndroid;
-                  return HaloStatusBar(
-                    snapshot: snap,
-                    connected: controller.connected,
-                    nextStep: controller.nextStep,
-                    activeNodeName: controller.activeNodeName,
-                    isAndroid: isAndroid,
-                    androidCoreState: isAndroid
-                        ? controller.androidCoreState
-                        : null,
-                    androidVpnLabel: isAndroid
-                        ? controller.androidVpnLabel
-                        : null,
-                    mode: isAndroid
-                        ? ProxyMode.fromWire(controller.routing.mode.wire)
-                        : null,
-                    intercepted: isAndroid
-                        ? controller.androidVpnStarted
-                        : null,
-                    onOpenStep: () {
-                      final step = controller.nextStep;
-                      if (step != null) unawaited(_runStep(step));
-                    },
-                    onRetryConnect: () => unawaited(_retryConnection()),
-                  );
-                },
+                valueListenable: controller.connectionRevision,
+                builder: (context, _, _) => ValueListenableBuilder<int>(
+                  valueListenable: controller.catalogRevision,
+                  builder: (context, _, _) {
+                    final snap = controller.snapshot;
+                    final isAndroid = controller.isAndroid;
+                    return HaloStatusBar(
+                      snapshot: snap,
+                      connected: controller.connected,
+                      nextStep: controller.nextStep,
+                      activeNodeName: controller.activeNodeName,
+                      isAndroid: isAndroid,
+                      androidCoreState: isAndroid
+                          ? controller.androidCoreState
+                          : null,
+                      androidVpnLabel: isAndroid
+                          ? controller.androidVpnLabel
+                          : null,
+                      mode: isAndroid
+                          ? ProxyMode.fromWire(controller.routing.mode.wire)
+                          : null,
+                      intercepted: isAndroid
+                          ? controller.androidVpnStarted
+                          : null,
+                      onOpenStep: () {
+                        final step = controller.nextStep;
+                        if (step != null) unawaited(_runStep(step));
+                      },
+                      onRetryConnect: () => unawaited(_retryConnection()),
+                    );
+                  },
+                ),
               ),
             ),
           ),
-        ),
         ValueListenableBuilder<int>(
           valueListenable: controller.errorRevision,
           builder: (context, _, _) {
@@ -363,14 +381,7 @@ class HaloPageMenu extends InheritedWidget {
 
 /// A page frame: header with title/actions and a scrollable body.
 ///
-/// The header sits directly on the canvas with a hairline underneath, which is
-/// how Fluent separates window chrome from content without introducing another
-/// surface colour.
-///
-/// Below 760 logical pixels the header becomes two rows: the title row carries
-/// the drawer button, and the actions sit in a horizontally scrollable row.
-/// No button is hidden, and the header no longer overflows when a page has
-/// three or four actions.
+/// 页头与正文共用宽度上限。窄屏多项操作移至标题下方。
 class HaloPageScaffold extends StatelessWidget {
   const HaloPageScaffold({
     super.key,
@@ -402,7 +413,15 @@ class HaloPageScaffold extends StatelessWidget {
         final menu = HaloPageMenu.maybeOf(context);
         final compact =
             menu != null || constraints.maxWidth < compactBreakpoint;
-        final horizontal = compact ? 8.0 : HaloMetrics.contentPadding;
+        final horizontal = compact
+            ? HaloMetrics.compactPadding
+            : HaloMetrics.contentPadding;
+        final inset = maxContentWidth == null
+            ? horizontal
+            : ((constraints.maxWidth - maxContentWidth!) / 2).clamp(
+                horizontal,
+                double.infinity,
+              );
 
         final titleBlock = Column(
           mainAxisSize: MainAxisSize.min,
@@ -428,107 +447,77 @@ class HaloPageScaffold extends StatelessWidget {
           ],
         );
 
-        final actionRow = actions.isEmpty
-            ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final action in actions) ...[
-                    const SizedBox(width: 8),
-                    action,
-                  ],
-                ],
-              );
-
-        // Touch platforms get the larger action targets even in the wide header;
-        // a tablet with a mouse still benefits, and a desktop window keeps 32 px.
+        final stacked =
+            compact && actions.length > 1 && constraints.maxHeight >= 420;
         final touch = haloTouchPlatform(context);
-        final themedActions = actionRow == null
-            ? null
-            : (compact || touch)
-            ? _compactActionTheme(context, actionRow)
-            : actionRow;
-
+        final buttons = Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: HaloMetrics.blockGap,
+          children: actions,
+        );
+        final tools = SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          reverse: !stacked,
+          child: compact || touch
+              ? _compactActionTheme(context, buttons)
+              : buttons,
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              constraints: BoxConstraints(
-                minHeight: compact ? 92 : HaloMetrics.pageHeaderHeight,
+              constraints: const BoxConstraints(
+                minHeight: HaloMetrics.pageHeaderHeight,
               ),
-              padding: EdgeInsets.fromLTRB(
-                horizontal,
-                compact ? 6 : 0,
-                horizontal,
-                compact ? 6 : 0,
+              padding: EdgeInsets.symmetric(
+                horizontal: inset,
+                vertical: compact ? 6 : 0,
               ),
               decoration: BoxDecoration(
+                color: p.card,
                 border: Border(bottom: BorderSide(color: p.border)),
               ),
-              child: compact
-                  ? Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            if (menu != null)
-                              IconButton(
-                                key: const ValueKey('open-drawer'),
-                                onPressed: menu.onOpen,
-                                tooltip: '打开导航',
-                                icon: const Icon(Icons.menu),
-                                iconSize: 20,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 40,
-                                  height: 40,
-                                ),
-                              ),
-                            Expanded(child: titleBlock),
-                          ],
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (menu != null)
+                        IconButton(
+                          key: const ValueKey('open-drawer'),
+                          onPressed: menu.onOpen,
+                          tooltip: '打开导航',
+                          icon: const Icon(Icons.menu),
+                          iconSize: 20,
                         ),
-                        if (themedActions != null)
-                          SizedBox(
-                            height: 40,
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: themedActions,
-                            ),
+                      Expanded(child: titleBlock),
+                      if (!stacked && actions.isNotEmpty)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth:
+                                ((constraints.maxWidth - 2 * inset) *
+                                (compact ? 0.48 : 0.75)),
                           ),
-                      ],
-                    )
-                  : Row(
-                      children: [
-                        Expanded(child: titleBlock),
-                        if (themedActions != null)
-                          Flexible(
-                            fit: FlexFit.loose,
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              reverse: true,
-                              child: themedActions,
-                            ),
-                          ),
-                      ],
-                    ),
+                          child: tools,
+                        ),
+                    ],
+                  ),
+                  if (stacked) ...[
+                    const SizedBox(height: HaloMetrics.rowGap),
+                    tools,
+                  ],
+                ],
+              ),
             ),
             Expanded(
               child: Padding(
-                padding: EdgeInsets.all(
-                  compact ? 10 : HaloMetrics.contentPadding,
+                padding: EdgeInsets.symmetric(
+                  horizontal: inset,
+                  vertical: horizontal,
                 ),
-                child: maxContentWidth == null
-                    ? child
-                    : Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: maxContentWidth!,
-                          ),
-                          child: child,
-                        ),
-                      ),
+                child: child,
               ),
             ),
           ],
@@ -537,25 +526,30 @@ class HaloPageScaffold extends StatelessWidget {
     );
   }
 
-  /// Tougher vertical targets in the compact header. Explicit styles on a page
-  /// button still win; this only lifts the defaults to a touch-sized 40 px.
   Widget _compactActionTheme(BuildContext context, Widget child) {
     final base = Theme.of(context);
-    final size = const Size(0, 40);
-    const padding = EdgeInsets.symmetric(horizontal: 14);
+    final height = haloTouchPlatform(context) ? HaloMetrics.touchTarget : 40.0;
+    ButtonStyle style(ButtonStyle? original, {bool icon = false}) =>
+        (original ?? const ButtonStyle()).copyWith(
+          minimumSize: WidgetStatePropertyAll(Size(icon ? height : 0, height)),
+          fixedSize: WidgetStatePropertyAll(Size.fromHeight(height)),
+          maximumSize: WidgetStatePropertyAll(
+            Size(icon ? height : double.infinity, height),
+          ),
+        );
     return Theme(
       data: base.copyWith(
         filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(minimumSize: size, padding: padding),
+          style: style(base.filledButtonTheme.style),
         ),
         outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(minimumSize: size, padding: padding),
+          style: style(base.outlinedButtonTheme.style),
         ),
         textButtonTheme: TextButtonThemeData(
-          style: TextButton.styleFrom(minimumSize: size, padding: padding),
+          style: style(base.textButtonTheme.style),
         ),
         iconButtonTheme: IconButtonThemeData(
-          style: IconButton.styleFrom(minimumSize: const Size(40, 40)),
+          style: style(base.iconButtonTheme.style, icon: true),
         ),
       ),
       child: child,

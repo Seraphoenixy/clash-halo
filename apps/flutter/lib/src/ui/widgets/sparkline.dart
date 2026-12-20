@@ -65,6 +65,7 @@ class Sparkline extends StatelessWidget {
     }
     return SizedBox(
       height: height,
+      width: double.infinity,
       child: CustomPaint(
         // A copy, not the live list: the caller passes the same mutable history
         // every rebuild, so two painters holding the same instance would compare
@@ -117,6 +118,11 @@ class SparklinePainter extends CustomPainter {
     }
     if (peak <= 0) return;
 
+    for (final fraction in [0.25, 0.5, 0.75]) {
+      final y = size.height * fraction;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), base);
+    }
+
     void line(double Function((double, double)) pick, Color color) {
       final paint = Paint()
         ..color = color
@@ -133,6 +139,19 @@ class SparklinePainter extends CustomPainter {
           path.lineTo(x, y);
         }
       }
+      final area = Path.from(path)
+        ..lineTo(size.width, size.height)
+        ..lineTo(0, size.height)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: 0.2), color.withValues(alpha: 0)],
+          ).createShader(Offset.zero & size),
+      );
       canvas.drawPath(path, paint);
     }
 
@@ -154,10 +173,7 @@ class SparklinePainter extends CustomPainter {
   /// stopped changing and `shouldRepaint` went permanently false — the curve
   /// froze while the numbers underneath kept moving. The grid colour is
   /// compared too, or a theme switch left the baseline in the old palette.
-  static bool _sameSamples(
-    List<(double, double)> a,
-    List<(double, double)> b,
-  ) {
+  static bool _sameSamples(List<(double, double)> a, List<(double, double)> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i] != b[i]) return false;

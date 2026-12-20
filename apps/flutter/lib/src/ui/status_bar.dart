@@ -62,7 +62,7 @@ class HaloStatusBar extends StatelessWidget {
     return Container(
       height: HaloMetrics.statusBarHeight,
       decoration: BoxDecoration(
-        color: p.isDark ? p.card : HaloColors.lightSurfaceAlt,
+        color: p.card,
         border: Border(top: BorderSide(color: p.border)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -90,7 +90,7 @@ class HaloStatusBar extends StatelessWidget {
                   color: coreStateColor(core),
                 ),
                 const SizedBox(width: 12),
-                Flexible(
+                Expanded(
                   child: _Item(
                     icon: isAndroid
                         ? Icons.vpn_lock_outlined
@@ -113,7 +113,6 @@ class HaloStatusBar extends StatelessWidget {
                         : activeNodeName == null,
                   ),
                 ),
-                const Spacer(),
                 if (step != null)
                   Tooltip(
                     message: step.detail,
@@ -269,16 +268,18 @@ class _Item extends StatelessWidget {
           '$label ',
           style: TextStyle(fontSize: 11.5, color: p.textTertiary),
         ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 190),
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: tone,
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 190),
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: tone,
+              ),
             ),
           ),
         ),

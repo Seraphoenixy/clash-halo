@@ -10,6 +10,7 @@ import '../../state/throughput.dart';
 import '../../theme.dart';
 import '../app.dart';
 import '../widgets.dart';
+import '../widgets/adaptive_table.dart';
 import '../widgets/table_columns.dart';
 import '../widgets/sparkline.dart';
 
@@ -508,7 +509,6 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
           icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 15),
           label: Text(_paused ? '继续刷新' : '暂停'),
         ),
-        const SizedBox(width: 8),
         FilledButton.icon(
           onPressed:
               (c.connected || widget.load != null) &&
@@ -523,8 +523,8 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
           ),
         ),
       ],
-      child: Column(
-        children: [
+      child: TablePane(
+        controls: [
           _SpeedStrip(throughput: c.throughput),
           const SizedBox(height: HaloMetrics.blockGap),
           LayoutBuilder(
@@ -595,128 +595,98 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
             _Notice(message: _error!),
           ],
           const SizedBox(height: HaloMetrics.blockGap),
-          Expanded(
-            child: Card(
-              child: Focus(
-                focusNode: _tableFocus,
-                onKeyEvent: _onKey,
-                // The table must own the keyboard or every shortcut in _onKey is
-                // dead code: Focus only dispatches to a node that has focus.
-                autofocus: true,
-                child: Listener(
-                  // Clicking the table takes focus back from the search box;
-                  // otherwise using Ctrl+F once left the keyboard in the field
-                  // and every shortcut stopped working.
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (_) {
-                    if (!_tableFocus.hasFocus) _tableFocus.requestFocus();
-                  },
-                  child: AnimatedBuilder(
-                    animation: _widths,
-                    builder: (context, _) => LayoutBuilder(
-                      builder: (context, constraints) => ScrollConfiguration(
-                        // The resize handles must win a horizontal drag; with
-                        // the default configuration the scroll view competes for
-                        // it and wins, so the divider scrolls instead of
-                        // resizing.
-                        behavior: ScrollConfiguration.of(
-                          context,
-                        ).copyWith(dragDevices: const {}),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: SizedBox(
-                            width:
-                                _widths.total + _kCloseWidth >
-                                    constraints.maxWidth
-                                ? _widths.total + _kCloseWidth
-                                : constraints.maxWidth,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _Header(
-                                  widths: _widths,
-                                  sortKey: _sortKey,
-                                  ascending: _sortAscending,
-                                  onSort: _sortBy,
-                                ),
-                                Divider(height: 1, color: p.border),
-                                Expanded(
-                                  child: !running && _connections.isEmpty
-                                      ? const EmptyState(
-                                          compact: true,
-                                          title: '代理内核未运行',
-                                          message:
-                                              '到「总览」页启动内核后，经过代理的连接会实时出现在这里。',
-                                          icon: Icons.power_settings_new,
-                                        )
-                                      : visible.isEmpty
-                                      ? EmptyState(
-                                          compact: true,
-                                          title: _query.isNotEmpty
-                                              ? '没有匹配的连接'
-                                              : '当前没有活动连接',
-                                          // The advice has to match the
-                                          // takeover state. With both the
-                                          // system proxy and TUN off, "open a
-                                          // browser" produces nothing: an app
-                                          // that is not configured to use a
-                                          // proxy never reaches this core. The
-                                          // old text told the user to do
-                                          // something that would visibly fail.
-                                          message: _query.isNotEmpty
-                                              ? '换个关键词试试（主机、进程、规则或代理链）。'
-                                              : (intercepted
-                                                    ? '已经接管流量，打开浏览器或任意联网程序后，'
-                                                          '这里的列表会随流量出现。'
-                                                    : '系统代理与 TUN 都关着，普通程序不会走这里。'
-                                                          '先到「总览」开启系统代理或 TUN，'
-                                                          '或把这个程序配置成本机代理。'),
-                                          icon: Icons.link_off,
-                                        )
-                                      : ListView.builder(
-                                          itemCount: visible.length,
-                                          itemExtent: _kRowHeight,
-                                          itemBuilder: (context, index) {
-                                            final conn = visible[index];
-                                            return _Row(
-                                              widths: _widths,
-                                              connection: conn,
-                                              now: now,
-                                              selected: _selected.contains(
-                                                conn.id,
-                                              ),
-                                              rates: _throughput
-                                                  .perConnection[conn.id],
-                                              onSelect: () =>
-                                                  _selectRow(conn, visible),
-                                              onMenu: (pos) =>
-                                                  _showRowMenu(conn, pos),
-                                              onClose: _busy
-                                                  ? null
-                                                  : () => _close(conn),
-                                            );
-                                          },
-                                        ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+        ],
+        table: Card(
+          child: Focus(
+            focusNode: _tableFocus,
+            onKeyEvent: _onKey,
+            // The table must own the keyboard or every shortcut in _onKey is
+            // dead code: Focus only dispatches to a node that has focus.
+            autofocus: true,
+            child: Listener(
+              // Clicking the table takes focus back from the search box;
+              // otherwise using Ctrl+F once left the keyboard in the field
+              // and every shortcut stopped working.
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) {
+                if (!_tableFocus.hasFocus) _tableFocus.requestFocus();
+              },
+              child: AnimatedBuilder(
+                animation: _widths,
+                builder: (context, _) => AdaptiveTable<_SortKey>(
+                  width: _widths.total + _kCloseWidth,
+                  header: _Header(
+                    widths: _widths,
+                    sortKey: _sortKey,
+                    ascending: _sortAscending,
+                    onSort: _sortBy,
                   ),
+                  sort: _sortKey,
+                  ascending: _sortAscending,
+                  columns: [
+                    for (var i = 0; i < _kColumns.length; i++)
+                      (_Header._keyFor(i), _kColumns[i].label),
+                  ],
+                  onSort: _sortBy,
+                  rowHeight: _kRowHeight,
+                  count: visible.length,
+                  empty: !running && _connections.isEmpty
+                      ? const EmptyState(
+                          compact: true,
+                          title: '代理内核未运行',
+                          message: '到「总览」页启动内核后，经过代理的连接会实时出现在这里。',
+                          icon: Icons.power_settings_new,
+                        )
+                      : EmptyState(
+                          compact: true,
+                          title: _query.isNotEmpty ? '没有匹配的连接' : '当前没有活动连接',
+                          // The advice has to match the
+                          // takeover state. With both the
+                          // system proxy and TUN off, "open a
+                          // browser" produces nothing: an app
+                          // that is not configured to use a
+                          // proxy never reaches this core. The
+                          // old text told the user to do
+                          // something that would visibly fail.
+                          message: _query.isNotEmpty
+                              ? '换个关键词试试（主机、进程、规则或代理链）。'
+                              : (intercepted
+                                    ? '已经接管流量，打开浏览器或任意联网程序后，'
+                                          '这里的列表会随流量出现。'
+                                    : '系统代理与 TUN 都关着，普通程序不会走这里。'
+                                          '先到「总览」开启系统代理或 TUN，'
+                                          '或把这个程序配置成本机代理。'),
+                          icon: Icons.link_off,
+                        ),
+                  row: (index, compact) {
+                    final conn = visible[index];
+                    return _Row(
+                      key: ValueKey(conn.id),
+                      compact: compact,
+                      widths: _widths,
+                      connection: conn,
+                      now: now,
+                      selected: _selected.contains(conn.id),
+                      rates: _throughput.perConnection[conn.id],
+                      onSelect: () => _selectRow(conn, visible),
+                      onMenu: (pos) => _showRowMenu(conn, pos),
+                      onClose: _busy ? null : () => _close(conn),
+                    );
+                  },
                 ),
               ),
             ),
           ),
-          const SizedBox(height: HaloMetrics.blockGap),
-          _StatusStrip(
+        ),
+        footer: Padding(
+          padding: const EdgeInsets.only(top: HaloMetrics.blockGap),
+          child: _StatusStrip(
             total: _connections.length,
             visible: visible.length,
             selected: _selected.length,
             busy: _busy,
           ),
-        ],
+        ),
       ),
     );
   }
@@ -913,7 +883,10 @@ class _Header extends StatelessWidget {
 }
 
 class _Row extends StatefulWidget {
+  final bool compact;
   const _Row({
+    super.key,
+    required this.compact,
     required this.widths,
     required this.connection,
     required this.now,
@@ -947,6 +920,67 @@ class _RowState extends State<_Row> {
     final age = conn.ageFrom(widget.now);
     final upRate = widget.rates?.$1 ?? 0;
     final downRate = widget.rates?.$2 ?? 0;
+    if (widget.compact) {
+      final text = Theme.of(context).textTheme;
+      final details = [
+        if (conn.destinationIp.isNotEmpty && conn.destinationIp != conn.host)
+          conn.destinationIp,
+        if (conn.process.isNotEmpty) conn.process,
+        if (conn.rule.isNotEmpty) conn.rule,
+        if (conn.chains.isNotEmpty) conn.chains.join(' → '),
+      ].join(' · ');
+      return CompactTableRow(
+        selected: widget.selected,
+        onSelect: widget.onSelect,
+        onMenu: widget.onMenu,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (widget.selected) ...[
+                  Icon(Icons.check_circle, size: 16, color: p.accent),
+                  const SizedBox(width: HaloMetrics.rowGap),
+                ],
+                Expanded(
+                  child: Text(
+                    conn.host,
+                    style: text.titleSmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (age != null)
+                  Text(_shortDuration(age), style: text.bodySmall),
+                IconButton(
+                  tooltip: '关闭该连接',
+                  onPressed: widget.onClose,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            if (details.isNotEmpty) Text(details, style: text.bodySmall),
+            const SizedBox(height: HaloMetrics.rowGap),
+            Wrap(
+              spacing: HaloMetrics.cardGap,
+              runSpacing: HaloMetrics.lineGap,
+              children: [
+                Text(
+                  '↑${rateLabel(upRate)} · ${formatBytes(conn.upload)}',
+                  style: text.labelMedium?.copyWith(color: p.accent),
+                ),
+                Text(
+                  '↓${rateLabel(downRate)} · ${formatBytes(conn.download)}',
+                  style: text.labelMedium?.copyWith(
+                    color: haloAdapt(context, HaloColors.success),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
 
     TextStyle style({bool mono = false, double size = 11.5, Color? color}) =>
         TextStyle(

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:halo_contracts/halo_contracts.dart';
@@ -12,6 +12,7 @@ import '../../state/app_controller.dart';
 import '../../theme.dart';
 import '../app.dart';
 import '../widgets.dart';
+import '../widgets/adaptive_table.dart';
 import '../widgets/table_columns.dart';
 import '../widgets/measurement.dart';
 
@@ -74,13 +75,6 @@ const String _kLocalGroup = '__local__';
 const String _kGroupPrefix = 'grp:';
 
 class _NodesPageState extends State<NodesPage> {
-  /// Touch needs to drag the table horizontally to reach the right-hand
-  /// columns. On desktop the drag is left to the header's resize handles.
-  Set<PointerDeviceKind> _tableDragDevices(BuildContext context) =>
-      haloTouchPlatform(context)
-      ? const {PointerDeviceKind.touch, PointerDeviceKind.stylus}
-      : const {};
-
   final Set<String> _selected = <String>{};
 
   /// Anchor for Shift+click range selection, in the current visible order.
@@ -1461,6 +1455,8 @@ class _NodesPageState extends State<NodesPage> {
       groupCounts[groupId] = (groupCounts[groupId] ?? 0) + entry.value;
     }
 
+    final compact =
+        MediaQuery.sizeOf(context).width < HaloMetrics.listBreakpoint;
     return HaloPageScaffold(
       title: '节点',
       // The total is already on the group chip and in the table's status
@@ -1482,25 +1478,23 @@ class _NodesPageState extends State<NodesPage> {
             onPressed: c.canOperate && all.isNotEmpty && !_busy
                 ? () => _testReachability(all: true)
                 : null,
-            icon: const Icon(Icons.wifi_tethering, size: 15),
-            label: const Text('连通性（全部）'),
+            icon: compact ? null : const Icon(Icons.wifi_tethering, size: 15),
+            label: Text(compact ? '全部连通性' : '连通性（全部）'),
           ),
-          const SizedBox(width: 8),
           FilledButton.icon(
             onPressed: c.canOperate && all.isNotEmpty && !_busy
                 ? _testAll
                 : null,
-            icon: const Icon(Icons.bolt, size: 15),
-            label: const Text('测延迟（全部）'),
+            icon: compact ? null : const Icon(Icons.bolt, size: 15),
+            label: Text(compact ? '全部延迟' : '测延迟（全部）'),
           ),
         ],
-        const SizedBox(width: 8),
         FilledButton.icon(
           // Android 没有宿主管道：以数据库可用为门槛（见 canOperate）。
           onPressed: c.canOperate && _selected.length == 1 && !_busy
               ? _enableSelected
               : null,
-          icon: const Icon(Icons.play_arrow, size: 15),
+          icon: compact ? null : const Icon(Icons.play_arrow, size: 15),
           // Label states the action, never the condition. "选中一个以启用" made
           // the button look like a broken control; the reason it is disabled
           // belongs in the tooltip and in the page subtitle.
@@ -1525,8 +1519,8 @@ class _NodesPageState extends State<NodesPage> {
               // focus, and nothing ever gave it any. Enter, Delete, Ctrl+A,
               // Ctrl+C, Ctrl+D and F5 all silently did nothing.
               autofocus: true,
-              child: Column(
-                children: [
+              child: TablePane(
+                controls: [
                   _GroupChips(
                     profiles: c.loadProfiles(),
                     groups: c.loadGroups(),
@@ -1599,133 +1593,74 @@ class _NodesPageState extends State<NodesPage> {
                     ),
                   ),
                   const SizedBox(height: HaloMetrics.blockGap),
-                  Expanded(
-                    child: Card(
-                      // One horizontal scroll view wraps the header *and*
-                      // the rows. Two independent scrollers would let the
-                      // header stay put while the rows slid sideways, so the
-                      // columns would stop lining up with their titles.
-                      // Rebuilds the whole table — header *and* rows — when a
-                      // column is dragged. Listening only around the header
-                      // resized the titles while the body kept its old widths,
-                      // so the columns stopped lining up.
-                      child: AnimatedBuilder(
-                        animation: _widths,
-                        builder: (context, _) => LayoutBuilder(
-                          builder: (context, constraints) => ScrollConfiguration(
-                            // The header's resize handles must win a horizontal
-                            // drag. With the default configuration the enclosing
-                            // scroll view competed for it and won, so the divider
-                            // scrolled the table instead of resizing a column.
-                            behavior: ScrollConfiguration.of(
-                              context,
-                            ).copyWith(dragDevices: _tableDragDevices(context)),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: SizedBox(
-                                width: _widths.total > constraints.maxWidth
-                                    ? _widths.total
-                                    : constraints.maxWidth,
-                                child: Column(
-                                  // Left-aligned, not centred. Column centres its
-                                  // children by default, and the header is a fixed
-                                  // width narrower than the window, so it sat 184 px
-                                  // right of the rows it labels — every column
-                                  // title pointed at the wrong column.
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _HeaderRow(
-                                      sortColumn: _sortColumn,
-                                      ascending: _sortAscending,
-                                      onSort: _sortBy,
-                                      widths: _widths,
-                                    ),
-                                    Divider(
-                                      height: 1,
-                                      color: HaloPalette.of(context).border,
-                                    ),
-                                    Expanded(
-                                      child: visible.isEmpty
-                                          ? EmptyState(
-                                              message:
-                                                  _groupFilter != null ||
-                                                      _query.isNotEmpty ||
-                                                      _protocolFilter != null ||
-                                                      _latencyFilter != null
-                                                  ? '没有匹配的节点。\n调整分组、搜索、协议或延迟状态筛选。'
-                                                  : '这个分组里还没有节点。',
-                                              icon: Icons.search_off,
-                                            )
-                                          // A lazily built list keeps a 10k-node
-                                          // subscription responsive; only visible rows
-                                          // are laid out.
-                                          // Restore touch drag for the rows.
-                                          : ScrollConfiguration(
-                                              behavior: ScrollConfiguration.of(
-                                                context,
-                                              ),
-                                              child: ListView.builder(
-                                                itemCount: visible.length,
-                                                itemExtent: _kRowHeight,
-                                                itemBuilder: (context, index) {
-                                                  final node = visible[index];
-                                                  final active =
-                                                      node.id == activeId;
-                                                  return _NodeRow(
-                                                    widths: _widths,
-                                                    node: node,
-                                                    groupLabel: _groupLabel(
-                                                      node,
-                                                      names,
-                                                    ),
-                                                    selected: _selected
-                                                        .contains(node.id),
-                                                    active: active,
-                                                    result: _results[node.id],
-                                                    speedResult:
-                                                        _speedResults[node.id],
-                                                    reachability:
-                                                        _reachability[node.id],
-                                                    testing: _testingIds
-                                                        .contains(node.id),
-                                                    onSelect: () => _selectRow(
-                                                      node,
-                                                      visible,
-                                                    ),
-                                                    onDetails: () =>
-                                                        _showNodeDetails(node),
-                                                    onMenu: (pos) =>
-                                                        _showRowMenu(node, pos),
-                                                  );
-                                                },
-                                              ),
-                                            ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  _StatusStrip(
-                    total: all.length,
-                    visible: visible.length,
-                    selected: _selected.length,
-                    testing: _testing,
-                    // The batch, not the table: a subset run must not divide by
-                    // the rows around it, and the last result must read as
-                    // "n/n" rather than wrapping to zero.
-                    batchTotal: _batchTotal,
-                    tested: (_batchTotal - _testingIds.length).clamp(
-                      0,
-                      _batchTotal,
-                    ),
-                    busy: _busy,
-                  ),
                 ],
+                table: Card(
+                  child: AnimatedBuilder(
+                    animation: _widths,
+                    builder: (context, _) => AdaptiveTable<_SortColumn>(
+                      width: _widths.total,
+                      header: _HeaderRow(
+                        sortColumn: _sortColumn,
+                        ascending: _sortAscending,
+                        onSort: _sortBy,
+                        widths: _widths,
+                      ),
+                      sort: _sortColumn,
+                      ascending: _sortAscending,
+                      columns: [
+                        for (final col in _Col.values)
+                          (_HeaderRow._sortFor(col), col.label),
+                      ],
+                      onSort: _sortBy,
+                      count: visible.length,
+                      rowHeight: _kRowHeight,
+                      empty: EmptyState(
+                        message:
+                            _groupFilter != null ||
+                                _query.isNotEmpty ||
+                                _protocolFilter != null ||
+                                _latencyFilter != null
+                            ? '没有匹配的节点。\n调整分组、搜索、协议或延迟状态筛选。'
+                            : '这个分组里还没有节点。',
+                        icon: Icons.search_off,
+                      ),
+                      row: (index, compact) {
+                        final node = visible[index];
+                        return _NodeRow(
+                          key: ValueKey(node.id),
+                          compact: compact,
+                          widths: _widths,
+                          node: node,
+                          groupLabel: _groupLabel(node, names),
+                          selected: _selected.contains(node.id),
+                          active: node.id == activeId,
+                          result: _results[node.id],
+                          speedResult: _speedResults[node.id],
+                          reachability: _reachability[node.id],
+                          testing: _testingIds.contains(node.id),
+                          onSelect: () => _selectRow(node, visible),
+                          onDetails: () => _showNodeDetails(node),
+                          onMenu: (pos) => _showRowMenu(node, pos),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                footer: _StatusStrip(
+                  total: all.length,
+                  visible: visible.length,
+                  selected: _selected.length,
+                  testing: _testing,
+                  // The batch, not the table: a subset run must not divide by
+                  // the rows around it, and the last result must read as
+                  // "n/n" rather than wrapping to zero.
+                  batchTotal: _batchTotal,
+                  tested: (_batchTotal - _testingIds.length).clamp(
+                    0,
+                    _batchTotal,
+                  ),
+                  busy: _busy,
+                ),
               ),
             ),
     );
@@ -2289,15 +2224,26 @@ class _Toolbar extends StatelessWidget {
             // the search box shrink first keeps both dropdowns readable, which
             // is the useful degradation — a truncated placeholder is still
             // obvious, a truncated filter is not.
-            Row(
-              children: [
-                Flexible(flex: 3, child: searchField),
-                const SizedBox(width: 8),
-                Flexible(flex: 2, child: protocolDropdown),
-                const SizedBox(width: 6),
-                Flexible(flex: 2, child: latencyDropdown),
-              ],
-            ),
+            if (constraints.maxWidth < HaloMetrics.listBreakpoint) ...[
+              searchField,
+              const SizedBox(height: HaloMetrics.rowGap),
+              Row(
+                children: [
+                  Expanded(child: protocolDropdown),
+                  const SizedBox(width: HaloMetrics.blockGap),
+                  Expanded(child: latencyDropdown),
+                ],
+              ),
+            ] else
+              Row(
+                children: [
+                  Flexible(flex: 3, child: searchField),
+                  const SizedBox(width: 8),
+                  Flexible(flex: 2, child: protocolDropdown),
+                  const SizedBox(width: 6),
+                  Flexible(flex: 2, child: latencyDropdown),
+                ],
+              ),
             const SizedBox(height: HaloMetrics.rowGap),
             Align(
               alignment: Alignment.centerRight,
@@ -2379,22 +2325,30 @@ class _BarButtonState extends State<_BarButton> {
         onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           onTap: widget.onPressed,
-          child: label == null
-              ? SizedBox(width: 24, height: 24, child: icon)
-              : Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      icon,
-                      const SizedBox(width: 3),
-                      Text(
-                        label,
-                        style: TextStyle(fontSize: 11.5, color: foreground),
-                      ),
-                    ],
+          behavior: HitTestBehavior.opaque,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: haloTouchPlatform(context)
+                  ? HaloMetrics.touchTarget
+                  : HaloMetrics.controlHeight,
+            ),
+            child: label == null
+                ? SizedBox(width: 24, height: 24, child: icon)
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        icon,
+                        const SizedBox(width: 3),
+                        Text(
+                          label,
+                          style: TextStyle(fontSize: 11.5, color: foreground),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -2547,7 +2501,10 @@ class _MoreMenu extends StatelessWidget {
 
 /// One node: a table row.
 class _NodeRow extends StatefulWidget {
+  final bool compact;
   const _NodeRow({
+    super.key,
+    required this.compact,
     required this.node,
     required this.groupLabel,
     required this.selected,
@@ -2771,6 +2728,80 @@ class _NodeRowState extends State<_NodeRow> {
       background = p.cardHover.withValues(alpha: 0.6);
     } else {
       background = Colors.transparent;
+    }
+
+    if (widget.compact) {
+      final node = widget.node;
+      final text = Theme.of(context).textTheme;
+      final identity = [
+        protocolLabel(node.protocol),
+        '${node.server}:${node.port}',
+        if (widget.widths.isVisible(_Col.transport)) node.transport.kind.wire,
+        if (widget.widths.isVisible(_Col.tls) && node.tls.enabled)
+          node.tls.kind.wire,
+        widget.groupLabel,
+      ].join(' · ');
+      Widget metric(_Col col) => Expanded(
+        flex: col == _Col.reachability ? 4 : 3,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(col.label, style: text.bodySmall),
+            const SizedBox(height: HaloMetrics.hairGap),
+            _cellContent(col),
+          ],
+        ),
+      );
+      return CompactTableRow(
+        selected: widget.selected,
+        onSelect: widget.onSelect,
+        onMenu: widget.onMenu,
+        onDetails: widget.onDetails,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  widget.selected ? Icons.check_circle : Icons.dns_outlined,
+                  size: 18,
+                  color: widget.selected ? p.accent : p.textSecondary,
+                ),
+                const SizedBox(width: HaloMetrics.blockGap),
+                Expanded(child: _cellContent(_Col.name)),
+                Builder(
+                  builder: (button) => IconButton(
+                    tooltip: '节点操作',
+                    icon: const Icon(Icons.more_horiz),
+                    onPressed: () {
+                      final box = button.findRenderObject()! as RenderBox;
+                      widget.onMenu(
+                        box.localToGlobal(box.size.bottomLeft(Offset.zero)),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              identity,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall,
+            ),
+            const SizedBox(height: HaloMetrics.blockGap),
+            Row(
+              children: [
+                metric(_Col.reachability),
+                const SizedBox(width: HaloMetrics.rowGap),
+                metric(_Col.latency),
+                const SizedBox(width: HaloMetrics.rowGap),
+                metric(_Col.throughput),
+              ],
+            ),
+          ],
+        ),
+      );
     }
 
     // Left click selects, double click opens details. Both were dropped when

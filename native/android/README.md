@@ -92,7 +92,19 @@ APK 只打包 `arm64-v8a`：`apps/flutter/android/app/build.gradle.kts` 用
 | Android 版本范围 | `minSdk=29`（Android 10）；API 28 及以下不在支持范围。连接归属查询在 API 29 起可用 |
 | 鸿蒙 4 的 Android 兼容层 | **已验证（2026-11-09）**：Mate 60 Pro（ALN-AL00，HarmonyOS 4.2，API 31）。原先 VPN 连上后浏览器全部超时，根因与修复见下两行；修复后 VLESS 与 Naive 两种节点都能正常打开 Google，连续运行 9 分钟（含息屏 1 分钟）无中断 |
 
-## 真机集成期间修复的缺陷（2026-11-07 首次真机暴露；最后两行 2026-11-09 鸿蒙 4）
+### Naive 全局代理下的应用 UDP 转发（2026-12-20）
+
+在 ALN-AL00（API 31）同一 Wi-Fi 和同一 Naive 节点下，旧安装包的内核
+（1.14.4）通过 `/proxies/proxy` 返回 `udp: false`。关闭 VPN 时 5 个 UDP DNS
+查询全部成功。全局代理下，直连的 223.5.5.5 返回结果，其余 4 个查询均报
+`PortUnreachableException`，同时 HTTPS 仍可通信。
+
+覆盖安装当前构建（内核 1.14.6）后，Naive 出站启用 `udp_over_tcp`，运行时返回
+`udp: true`。5 个 UDP DNS 查询、3 个 NTP 请求和 9 个 HTTPS GET 均收到响应，
+断开重连后结果一致。此结果仅覆盖该节点和 Wi-Fi 环境。节点传输使用 HTTP/3
+与否由 `quic` 控制，不能据此判断应用 UDP 是否可用。
+
+## 真机集成期间修复的缺陷
 
 | 缺陷 | 修复 |
 | --- | --- |

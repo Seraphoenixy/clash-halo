@@ -7,7 +7,6 @@ import '../../ipc/android_vpn.dart';
 import '../../state/app_controller.dart';
 import '../../theme.dart';
 import '../app.dart';
-import '../overview_shared.dart';
 import '../shell.dart';
 import '../widgets.dart';
 
@@ -105,60 +104,93 @@ class _AndroidOverviewPageState extends State<AndroidOverviewPage> {
     final status = c.androidVpnStatus;
     final core = c.androidCoreState;
     final hasNode = c.activeNodeId != null;
-    final showBanner = haloOverviewBannerVisible(c);
+    final active = c.androidVpnActive;
+    final step = c.nextStep;
+    final setup = !hasNode && !active;
+    final tone = core == CoreState.stopped
+        ? p.accent
+        : haloAdapt(context, coreStateColor(core));
+    final message = setup
+        ? step?.detail ?? '选择节点后可启动 VPN。'
+        : status?.message.isNotEmpty == true
+        ? status!.message
+        : '尚未读取到 VPN 服务状态。';
 
     final statusCard = SectionCard(
-      title: 'VPN',
-      trailing: StatusChip(
-        label: c.androidVpnLabel,
-        color: coreStateColor(core),
-        icon: core == CoreState.running
-            ? Icons.vpn_lock_outlined
-            : Icons.vpn_lock,
-      ),
+      tint: tone,
+      padding: const EdgeInsets.all(HaloMetrics.contentPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            status?.message.isNotEmpty == true
-                ? status!.message
-                : '尚未读取到 VPN 服务状态。',
-            style: text.bodyMedium?.copyWith(
-              color: core == CoreState.failed
-                  ? HaloColors.adapt(HaloColors.danger, p.isDark)
-                  : p.textSecondary,
-            ),
-          ),
-          if (!hasNode) ...[
-            const SizedBox(height: 8),
-            Text('还没有启用的节点。先在「节点」页启用一个节点，再启动 VPN。', style: text.bodySmall),
-          ],
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
             children: [
-              if (c.androidVpnActive)
-                FilledButton.tonalIcon(
-                  onPressed: _busy ? null : _stop,
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-                  icon: const Icon(Icons.power_settings_new, size: 16),
-                  label: const Text('断开'),
-                )
-              else
-                FilledButton.icon(
-                  onPressed: _busy || !hasNode ? null : _start,
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-                  icon: const Icon(Icons.play_arrow, size: 16),
-                  label: const Text('启动'),
+              CircleAvatar(
+                radius: 26,
+                backgroundColor: tone.withValues(alpha: 0.13),
+                foregroundColor: tone,
+                child: Icon(
+                  c.androidVpnStarted
+                      ? Icons.verified_user_outlined
+                      : Icons.shield_outlined,
+                  size: 28,
                 ),
-              if (!hasNode)
-                TextButton(
-                  onPressed: () => widget.onOpenPage?.call(HaloPage.nodes),
-                  child: const Text('去选择节点'),
+              ),
+              const SizedBox(width: HaloMetrics.cardGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('VPN', style: text.bodySmall),
+                    Text(
+                      c.androidVpnLabel,
+                      style: text.titleLarge?.copyWith(color: tone),
+                    ),
+                  ],
+                ),
+              ),
+              if (_busy || core == CoreState.starting)
+                const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
             ],
+          ),
+          const SizedBox(height: HaloMetrics.cardGap),
+          Text(
+            message,
+            style: text.bodyMedium?.copyWith(
+              color: core == CoreState.failed ? tone : p.textSecondary,
+            ),
+          ),
+          const SizedBox(height: HaloMetrics.contentPadding),
+          FilledButton.icon(
+            onPressed: _busy
+                ? null
+                : active
+                ? _stop
+                : setup && step != null && widget.onRunStep != null
+                ? () => widget.onRunStep!(step)
+                : _start,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, HaloMetrics.touchTarget),
+              backgroundColor: active ? p.card : null,
+              foregroundColor: active ? p.textPrimary : null,
+            ),
+            icon: Icon(
+              active
+                  ? Icons.power_settings_new
+                  : setup
+                  ? Icons.arrow_forward
+                  : Icons.play_arrow,
+              size: 20,
+            ),
+            label: Text(
+              active
+                  ? '断开'
+                  : setup
+                  ? step?.actionLabel ?? '去选择节点'
+                  : '启动',
+            ),
           ),
         ],
       ),
@@ -166,24 +198,17 @@ class _AndroidOverviewPageState extends State<AndroidOverviewPage> {
 
     final nodeCard = SectionCard(
       title: '当前节点',
+      icon: Icons.dns_outlined,
       trailing: TextButton(
         onPressed: () => widget.onOpenPage?.call(HaloPage.nodes),
         child: const Text('更换'),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InfoRow(label: '节点', value: c.activeNodeName ?? '未选择'),
-          InfoRow(
-            label: '分流模式',
-            value: modeLabel(ProxyMode.fromWire(c.routing.mode.wire)),
-          ),
-        ],
-      ),
+      child: SelectableText(c.activeNodeName ?? '未选择', style: text.titleMedium),
     );
 
     final modeCard = SectionCard(
       title: '分流模式',
+      icon: Icons.alt_route,
       child: HaloSelector<ProxyMode>(
         options: const [
           (ProxyMode.rule, '规则'),
@@ -192,13 +217,14 @@ class _AndroidOverviewPageState extends State<AndroidOverviewPage> {
         ],
         value: ProxyMode.fromWire(c.routing.mode.wire),
         enabled: c.storeReady && !_busy,
-        height: 44,
+        height: HaloMetrics.touchTarget,
         onChanged: c.storeReady && !_busy ? _setMode : null,
       ),
     );
 
     final infoCard = SectionCard(
       title: '运行信息',
+      icon: Icons.info_outline,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -221,7 +247,8 @@ class _AndroidOverviewPageState extends State<AndroidOverviewPage> {
 
     return HaloPageScaffold(
       title: '总览',
-      subtitle: '运行状态与常用开关',
+      maxContentWidth: HaloMetrics.dashboardWidth,
+      subtitle: 'VPN 与分流模式',
       actions: [
         OutlinedButton.icon(
           onPressed: _busy ? null : _refresh,
@@ -231,30 +258,21 @@ class _AndroidOverviewPageState extends State<AndroidOverviewPage> {
       ],
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Same breakpoint and card order as the Windows overview: banner,
-          // status card, then node/mode side by side when there is room.
-          final twoColumns =
-              constraints.maxWidth >= HaloMetrics.overviewTwoColumnBreakpoint;
+          final twoColumns = constraints.maxWidth >= HaloMetrics.listBreakpoint;
           return ListView(
             children: [
-              if (showBanner) ...[
-                HaloNextStepCard(
-                  controller: c,
-                  onOpenPage: widget.onOpenPage,
-                  onRunStep: widget.onRunStep,
-                ),
-                const SizedBox(height: HaloMetrics.cardGap),
-              ],
               statusCard,
               const SizedBox(height: HaloMetrics.cardGap),
               if (twoColumns)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: nodeCard),
-                    const SizedBox(width: HaloMetrics.cardGap),
-                    Expanded(child: modeCard),
-                  ],
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: nodeCard),
+                      const SizedBox(width: HaloMetrics.cardGap),
+                      Expanded(child: modeCard),
+                    ],
+                  ),
                 )
               else ...[
                 nodeCard,

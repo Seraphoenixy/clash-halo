@@ -35,6 +35,30 @@ void main() {
     expect(route['auto_detect_interface'], isTrue);
   });
 
+  test('Android 全局 VPN 在 Naive H2 和 H3 下均转发应用 UDP', () {
+    for (final quic in [false, true]) {
+      final naive = node().copyWith(
+        protocol: ProxyProtocol.naive,
+        extras: {'naiveQuic': quic},
+      );
+      final result = const RoutingSettings(
+        mode: RouteMode.global,
+      ).build(naive, withTun: true);
+      expect(result.ok, isTrue);
+      // 检查发给 :vpn 的最终文档。quic 选择节点传输，udp_over_tcp 控制应用 UDP。
+      final doc = jsonDecode(result.config!.toJsonString()) as Map;
+      expect((doc['inbounds'] as List).first['type'], 'tun');
+      final target = doc['route']['final'];
+      expect(target, 'proxy');
+      final outbound = (doc['outbounds'] as List).singleWhere(
+        (entry) => entry['tag'] == target,
+      );
+      expect(outbound['type'], 'naive');
+      expect(outbound['quic'] == true, quic);
+      expect(outbound['udp_over_tcp'], isTrue);
+    }
+  });
+
   test('the generator alone would leave it false when TUN is enabled', () {
     // This is the value RoutingSettings.build has to override. If the
     // generator ever starts emitting true here, the override is no longer the
@@ -91,12 +115,27 @@ void main() {
     // edits to the rule list — and the private set keeps router names off
     // Fake-IP while the geosite-private rule is enabled.
     expect(dns['rules'], [
-      {'domain': ['a.example.com'], 'server': 'local'},
+      {
+        'domain': ['a.example.com'],
+        'server': 'local',
+      },
       {'ip_version': 6, 'action': 'predefined', 'rcode': 'NOERROR'},
-      {'domain_suffix': ['localhost', 'local'], 'server': 'local'},
-      {'domain_regex': [r'^localhost\.'], 'server': 'local'},
-      {'rule_set': ['geosite-private'], 'server': 'local'},
-      {'query_type': ['A'], 'server': 'fakeip'},
+      {
+        'domain_suffix': ['localhost', 'local'],
+        'server': 'local',
+      },
+      {
+        'domain_regex': [r'^localhost\.'],
+        'server': 'local',
+      },
+      {
+        'rule_set': ['geosite-private'],
+        'server': 'local',
+      },
+      {
+        'query_type': ['A'],
+        'server': 'fakeip',
+      },
     ]);
   });
 

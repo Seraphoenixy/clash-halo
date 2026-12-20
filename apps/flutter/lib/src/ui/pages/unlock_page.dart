@@ -101,36 +101,34 @@ class UnlockPage extends StatelessWidget {
                       '当前节点是 ${activeName ?? '未启用'}，建议重新检测。',
                 ),
               Expanded(
-                child: GridView.builder(
-                  // No padding of its own: the page already insets its body,
-                  // and 12 more on each side pushed the grid out of line with
-                  // the header above it.
-                  padding: EdgeInsets.zero,
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    // 320 fits at most three columns at the 1180px window;
-                    // 300 produced four 231px cards, where the region chip had
-                    // to be truncated to fit beside the verdict chip.
-                    maxCrossAxisExtent: 320,
-                    // One title row, one chip row and one timestamp line. The
-                    // old 92 left a Spacer-sized hole under every card and
-                    // overflowed as soon as the region chip wrapped.
-                    mainAxisExtent: 84,
-                    // Same token as the overview grid and the card stack: a
-                    // card-to-card gap is 12 wherever two cards meet.
-                    crossAxisSpacing: HaloMetrics.cardGap,
-                    mainAxisSpacing: HaloMetrics.cardGap,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => GridView.builder(
+                    // No padding of its own: the page already insets its body,
+                    // and 12 more on each side pushed the grid out of line with
+                    // the header above it.
+                    padding: EdgeInsets.zero,
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent:
+                          constraints.maxWidth < HaloMetrics.listBreakpoint
+                          ? HaloMetrics.listBreakpoint
+                          : 320,
+                      mainAxisExtent:
+                          70 + MediaQuery.textScalerOf(context).scale(14),
+                      crossAxisSpacing: HaloMetrics.cardGap,
+                      mainAxisSpacing: HaloMetrics.cardGap,
+                    ),
+                    itemCount: unlock.items.length,
+                    itemBuilder: (context, index) {
+                      final item = unlock.items[index];
+                      return _UnlockCard(
+                        item: item,
+                        checking: unlock.isChecking(item.id),
+                        onRetest: ready && !unlock.running
+                            ? () => unlock.checkOne(item.id)
+                            : null,
+                      );
+                    },
                   ),
-                  itemCount: unlock.items.length,
-                  itemBuilder: (context, index) {
-                    final item = unlock.items[index];
-                    return _UnlockCard(
-                      item: item,
-                      checking: unlock.isChecking(item.id),
-                      onRetest: ready && !unlock.running
-                          ? () => unlock.checkOne(item.id)
-                          : null,
-                    );
-                  },
                 ),
               ),
               _UnlockStatusStrip(
@@ -370,7 +368,7 @@ class _UnlockStatusStrip extends StatelessWidget {
     for (final (tone, label) in order) {
       final n = counts[tone] ?? 0;
       if (n == 0) continue;
-      if (chips.isNotEmpty) chips.add(const SizedBox(width: 10));
+
       chips.add(
         Row(
           mainAxisSize: MainAxisSize.min,
@@ -401,69 +399,90 @@ class _UnlockStatusStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = HaloPalette.of(context);
     final style = TextStyle(fontSize: 11, color: p.textSecondary);
-    return Container(
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(
-        children: [
-          // The summary leads: with thirteen cards the question is "how many
-          // work", not "which of these did I already test".
-          ..._summaryChips(context),
-          const SizedBox(width: 14),
-          Flexible(
-            child: Text(
-              '已检测 $checked / $total',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: style,
+    final chips = _summaryChips(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < HaloMetrics.listBreakpoint) {
+          return Padding(
+            padding: const EdgeInsets.only(top: HaloMetrics.blockGap),
+            child: Wrap(
+              spacing: HaloMetrics.blockGap,
+              runSpacing: HaloMetrics.lineGap,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ...chips,
+                Text('已检测 $checked / $total', style: style),
+                if (running)
+                  Text('检测中，可关闭本页继续运行', style: style)
+                else if (lastCheckedAtMs > 0)
+                  Text('上次 ${formatDateTime(lastCheckedAtMs)}', style: style),
+              ],
             ),
+          );
+        }
+        return Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              Row(mainAxisSize: MainAxisSize.min, spacing: 10, children: chips),
+              const SizedBox(width: 14),
+              Flexible(
+                child: Text(
+                  '已检测 $checked / $total',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+              const SizedBox(width: 14),
+              if (lastCheckedAtMs > 0)
+                Flexible(
+                  child: Text(
+                    '上次 ${formatDateTime(lastCheckedAtMs)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style,
+                  ),
+                ),
+              const Spacer(),
+              if (running)
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 10,
+                        height: 10,
+                        child: CircularProgressIndicator(strokeWidth: 1.6),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          '检测中，可关闭本页继续运行',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: style,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Flexible(
+                  child: Text(
+                    '结果会保存，重启后仍然可见',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: style.copyWith(color: p.textTertiary),
+                  ),
+                ),
+              const SizedBox(width: 8),
+            ],
           ),
-          const SizedBox(width: 14),
-          if (lastCheckedAtMs > 0)
-            Flexible(
-              child: Text(
-                '上次 ${formatDateTime(lastCheckedAtMs)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style,
-              ),
-            ),
-          const Spacer(),
-          if (running)
-            Flexible(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(
-                    width: 10,
-                    height: 10,
-                    child: CircularProgressIndicator(strokeWidth: 1.6),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      '检测中，可关闭本页继续运行',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: style,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            Flexible(
-              child: Text(
-                '结果会保存，重启后仍然可见',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: style.copyWith(color: p.textTertiary),
-              ),
-            ),
-          const SizedBox(width: 8),
-        ],
-      ),
+        );
+      },
     );
   }
 }
