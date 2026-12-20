@@ -644,11 +644,6 @@ class _NodesPageState extends State<NodesPage> {
     await _enableNode(node);
   }
 
-  Future<void> _testSelected() async {
-    if (_selected.isEmpty) return;
-    await _startTest(_selected.toList());
-  }
-
   Future<void> _testAll() async {
     final ids = visibleNodes.map((n) => n.id).toList();
     if (ids.isEmpty) return;
