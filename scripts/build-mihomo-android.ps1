@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $go = Join-Path $root '.tools/go/bin/go.exe'
-if (!(Test-Path $go)) { $go = (Get-Command go -CommandType Application).Source }
+if (!(Test-Path $go)) { $go = (Get-Command go -CommandType Application | Select-Object -First 1).Source }
 $ndk = $env:ANDROID_NDK_HOME
 if (!$ndk) {
     $sdk = $env:ANDROID_HOME

@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $go = Join-Path $root '.tools/go/bin/go.exe'
-if (!(Test-Path $go)) { $go = (Get-Command go -CommandType Application).Source }
+if (!(Test-Path $go)) { $go = (Get-Command go -CommandType Application | Select-Object -First 1).Source }
 if (Test-Path "$root/.tools/cargo/bin/cargo.exe") {
     $env:CARGO_HOME = "$root/.tools/cargo"
     $env:RUSTUP_HOME = "$root/.tools/rustup"
