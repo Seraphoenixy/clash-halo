@@ -16,5 +16,5 @@ Naive HTTP/3 在 Windows TUN 下曾连续超时，强制改走 HTTP/2 后恢复�
 `sing-box 1.14.5` 已更新 Cronet，修复 Naive 出站在网络重置后卡死的问题。隔离进程测试中，
 `1.14.4` 与 `1.14.6` 的 HTTP/3 均为 6/6。强制降级属于错误归因，已撤回。
 
-证据：[验证记录](../验证记录.md)、[sing-box 修复提交](https://github.com/SagerNet/sing-box/commit/8dbc70b)、
+证据：[sing-box 修复提交](https://github.com/SagerNet/sing-box/commit/8dbc70b)、
 [Cronet 实现](https://github.com/SagerNet/cronet-go/commit/c9c1d9dcc1b478e24d8028d61169c20ff694cf30)。

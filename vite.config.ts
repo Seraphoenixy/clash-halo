@@ -8,11 +8,13 @@ export default defineConfig({
   },
   build: {
     target: "es2020",
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          react: ["react", "react-dom/client"],
-          select: ["@radix-ui/react-select"],
+        codeSplitting: {
+          groups: [
+            { name: "react", test: /node_modules[\\/](react|react-dom)[\\/]/ },
+            { name: "select", test: /node_modules[\\/]@radix-ui[\\/]react-select[\\/]/ },
+          ],
         },
       },
     },

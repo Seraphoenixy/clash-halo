@@ -198,7 +198,7 @@ pub fn import(c: &Connection, data: &str, profile: &str, replace: bool) -> Resul
         )?;
     }
     refresh_counts(&tx, Some(profile))?;
-    tx.execute("INSERT INTO import_log(at,source,format,imported,skipped,failed,detail) VALUES(?,?,'auto',?,?,?,?)",params![now(),profile,count,dropped,failed,"{}"])?;
+    tx.execute("INSERT INTO import_log(at,source,format,imported,skipped,failed,detail) VALUES(?,?,'auto',?,?,?,?)",params![now(),profile,count as i64,dropped as i64,failed as i64,"{}"])?;
     tx.commit()?;
     Ok(json!({"imported":count,"skipped":dropped,"failed":failed}))
 }

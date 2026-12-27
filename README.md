@@ -66,7 +66,7 @@ pwsh -NoProfile -File scripts/build-android.ps1
 | Windows 安装程序 | `build/release/clash-halo-0.2.0-setup.exe` |
 | Android arm64 APK | `build/android-arm64/app-release.apk` |
 
-[构建与 CI](docs/agents/build.md) · [架构](docs/design/01-架构设计/1.1-系统架构.md) · [CLI](docs/agents/cli.md) · [验证记录](docs/验证记录.md)
+[构建与 CI](docs/agents/build.md) · [架构](docs/design/01-架构设计/1.1-系统架构.md) · [CLI](docs/agents/cli.md)
 
 ## 许可证
 

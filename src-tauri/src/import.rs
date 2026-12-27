@@ -398,7 +398,7 @@ pub fn parse(data: &str) -> Result<(Vec<V>, usize)> {
         let v: V = if raw.starts_with(['[', '{']) {
             serde_json::from_str(raw)?
         } else {
-            serde_yaml::from_str(raw)?
+            serde_saphyr::from_str(raw)?
         };
         let items = v.as_array().or_else(|| {
             [

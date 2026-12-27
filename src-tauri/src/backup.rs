@@ -1,8 +1,8 @@
 use crate::{platform::Platform, storage::*};
-use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit};
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use rusqlite::Connection;
 use serde_json::{json, Value as V};
 
@@ -34,10 +34,14 @@ pub fn export(c: &Connection, password: &str) -> Result<String> {
     } else {
         let mut salt = [0; 16];
         let mut nonce = [0; 12];
-        OsRng.fill_bytes(&mut salt);
-        OsRng.fill_bytes(&mut nonce);
+        SysRng
+            .try_fill_bytes(&mut salt)
+            .map_err(|e| anyhow::anyhow!("生成随机数失败: {e}"))?;
+        SysRng
+            .try_fill_bytes(&mut nonce)
+            .map_err(|e| anyhow::anyhow!("生成随机数失败: {e}"))?;
         let mut bytes = cipher(password, &salt, 100000)
-            .encrypt(Nonce::from_slice(&nonce), payload.to_string().as_bytes())
+            .encrypt(&nonce.into(), payload.to_string().as_bytes())
             .map_err(|_| anyhow::anyhow!("备份加密失败"))?;
         let tag = bytes.split_off(bytes.len() - 16);
         doc.as_object_mut().unwrap().extend(json!({"kdf":"pbkdf2-hmac-sha256","iterations":100000,"cipher":"aes-256-gcm","salt":STANDARD.encode(salt),"nonce":STANDARD.encode(nonce),"tag":STANDARD.encode(tag),"ciphertext":STANDARD.encode(bytes)}).as_object().unwrap().clone())
@@ -66,9 +70,13 @@ fn unpack(raw: &str, password: &str) -> Result<V> {
         nonce.len() == 12 && salt.len() == 16 && tag.len() == 16,
         "备份内容不完整"
     );
+    let nonce: [u8; 12] = nonce
+        .as_slice()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("备份内容不完整"))?;
     data.extend(tag);
     let bytes = cipher(password, &salt, 100000)
-        .decrypt(Nonce::from_slice(&nonce), data.as_slice())
+        .decrypt(&nonce.into(), data.as_slice())
         .map_err(|_| anyhow::anyhow!("备份密码不正确或文件已损坏"))?;
     Ok(serde_json::from_slice(&bytes)?)
 }

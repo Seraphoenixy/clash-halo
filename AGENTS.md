@@ -14,7 +14,7 @@ Tauri 2 / React (src + src-tauri)  ──命名管道 NDJSON──▶  halo-host
 
 核心不变量：**运行状态只有 `halo-host.exe` 读写**，UI 一律通过管道请求；业务数据
 （SQLite 节点、订阅、设置）由 Rust 业务层直接读写，宿主不链接 SQLite。详见
-[docs/架构.md](docs/design/01-架构设计/1.1-系统架构.md)。UI 退出不停止代理。测速结果与 Windows 流量统计也
+[系统架构](docs/design/01-架构设计/1.1-系统架构.md)。UI 退出不停止代理。测速结果与 Windows 流量统计也
 归宿主所有：UI 关闭不取消任务、不清空结果，宿主退出才结束会话。
 
 Android 端没有 `halo-host`：Tauri UI 经 VpnPlugin驱动独立 `:vpn` 进程里的
@@ -50,14 +50,14 @@ libmihomo.so，状态写在应用私有目录的 `vpn-state.json`。见
 | 要做脚本化批量改写 | [docs/agents/editing.md](docs/agents/editing.md) |
 | 要用命令行导入订阅 / 节点 | [docs/agents/cli.md](docs/agents/cli.md) |
 | 要改分流规则 / 内置规则集 | [docs/agents/rules.md](docs/agents/rules.md) |
-| 要改 TUN 服务 / 安装时机 / 后端回退 | [docs/tun-service-design.md](docs/design/03-专项设计/3.5-TUN与VPN设计.md) |
+| 要改 TUN 服务 / 安装时机 / 后端回退 | [TUN 与 VPN 设计](docs/design/03-专项设计/3.5-TUN与VPN设计.md) |
 | 要排查故障、怀疑上游缺陷 | [docs/agents/troubleshooting.md](docs/agents/troubleshooting.md) |
 
 专项设计入口
 
-- [docs/架构.md](docs/design/01-架构设计/1.1-系统架构.md) — 进程模型、状态与意图
-- [docs/契约.md](docs/design/03-专项设计/3.1-接口设计.md) — 管道协议规格
-- [docs/设计规范.md](docs/design/03-专项设计/3.4-界面设计.md) — 界面规范
+- [系统架构](docs/design/01-架构设计/1.1-系统架构.md) — 进程模型、状态与意图
+- [接口设计](docs/design/03-专项设计/3.1-接口设计.md) — 管道协议规格
+- [界面设计](docs/design/03-专项设计/3.4-界面设计.md) — 界面规范
 
 ## 代码分布
 
