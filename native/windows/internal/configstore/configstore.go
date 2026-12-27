@@ -54,15 +54,6 @@ func (s *Store) Version() int {
 	return s.version
 }
 
-// SetCurrent records a successful apply.
-func (s *Store) SetCurrent(path, hash string, version int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.currentPath = path
-	s.hash = hash
-	s.version = version
-}
-
 // SetVersion records only the hash/version (used by a rollback, where the file
 // name does not change).
 func (s *Store) SetVersion(hash string, version int) {

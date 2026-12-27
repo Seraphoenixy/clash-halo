@@ -19,52 +19,15 @@ const (
 	ServiceExeName = "halo-tun-service.exe"
 	// ConfigFileName is the install description in the protected directory.
 	ConfigFileName = "service.json"
-	coreExeName    = "sing-box.exe"
-	// cronetDLLName is the core's optional Naive runtime. It is a companion to
-	// sing-box.exe, not a separate program: the loader finds it beside the exe.
-	cronetDLLName = "libcronet.dll"
+	coreExeName    = "mihomo.exe"
 )
 
-// coreRuntimeFiles are the companion files staged next to the approved core.
-// A missing source is an error, not a warning: a core that cannot load its
-// Naive runtime fails every TUN enable with a message about a library the user
-// never installed and cannot install.
-var coreRuntimeFiles = []string{cronetDLLName}
-
-// CoreRuntimeVersion identifies the protected TUN runtime: version 1 added
-// the companion DLL, version 2 adds recovery from an invalid Wintun device,
-// version 3 restarts the core after a system resume, version 4 adds the
-// periodic egress probe that restarts a core whose outbound traffic is being
-// routed back into the tunnel, and version 5 makes that probe cover the node's
-// own outbound — a direct outbound that still answers does not prove proxied
-// traffic flows. The host uses it to refresh an older installation even if the
-// core matches, which is the only way a service-only fix reaches machines that
-// already installed it.
-const CoreRuntimeVersion = 5
-
-// stageCoreRuntime copies the core's companion files into the protected
-// directory, replacing older copies so an upgrade cannot pair a new core with a
-// stale DLL.
-func stageCoreRuntime(appDir, protected string) error {
-	for _, name := range coreRuntimeFiles {
-		src := filepath.Join(appDir, name)
-		info, err := os.Stat(src)
-		if err != nil {
-			return fmt.Errorf("找不到内核运行时组件 %s：%w", name, err)
-		}
-		if info.Size() <= 0 {
-			return fmt.Errorf("内核运行时组件 %s 为空", name)
-		}
-		if err := copyFile(src, filepath.Join(protected, name), 0o600); err != nil {
-			return fmt.Errorf("无法复制 %s: %w", name, err)
-		}
-	}
-	return nil
-}
+// Version 7 enables process identification in the protected core's connection list.
+const CoreRuntimeVersion = 7
 
 // InstallOptions describe one installation.
 type InstallOptions struct {
-	// AppDir holds the app's sing-box.exe; it is the source of the approved
+	// AppDir holds the app's mihomo.exe; it is the source of the approved
 	// copy.
 	AppDir string
 	// DataDir is the host's data directory, which the service is allowed to
@@ -185,15 +148,6 @@ func prepareFiles(opts InstallOptions, log Logger) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("无法计算内核摘要: %w", err)
 	}
-	// The Naive outbound loads libcronet.dll from the core's own directory, so
-	// the approved copy is not self-contained without it. Staging only the exe
-	// left every Naive node failing with "cronet: library not found" at the
-	// first `sing-box check`, and the user saw that FATAL line as the reason
-	// TUN could not start. The DLL is not executed, so it is not hashed: the
-	// pin covers the executable, which is what the service runs.
-	if err := stageCoreRuntime(appDir, protected); err != nil {
-		return Config{}, err
-	}
 	// When the service binary carries a build-time pin, refuse to approve a
 	// different core. This is what stops a replaced file in the user-writable
 	// app directory from being promoted to LocalSystem execution.
@@ -210,6 +164,11 @@ func prepareFiles(opts InstallOptions, log Logger) (Config, error) {
 	}
 	if err := cfg.Save(filepath.Join(protected, ConfigFileName)); err != nil {
 		return Config{}, fmt.Errorf("无法写入服务配置: %w", err)
+	}
+	for _, legacy := range []string{"sing-box.exe", "libcronet.dll"} {
+		if err := os.Remove(filepath.Join(protected, legacy)); err != nil && !os.IsNotExist(err) {
+			return Config{}, err
+		}
 	}
 	log("copied service=%s core=%s sha256=%s", serviceDst, coreDst, hash[:12])
 	return cfg, nil

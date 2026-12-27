@@ -1,0 +1,42 @@
+[package]
+name = "clash-halo"
+version = "0.2.0"
+edition = "2021"
+default-run = "clash-halo"
+
+[lib]
+name = "halo_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+anyhow = "1"
+futures-util = "0.3"
+tokio = { version = "1", features = ["time", "rt"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+serde_json = "1"
+serde_yaml = "0.9"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "gzip", "socks", "json"] }
+url = "2"
+base64 = "0.22"
+percent-encoding = "2"
+sha2 = "0.10"
+uuid = {version="1", features= ["v4"] }
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
+rand = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
+rfd = "0.15"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+opt-level = "s"

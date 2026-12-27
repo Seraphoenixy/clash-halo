@@ -1,25 +1,5 @@
-// Package tunconfig rewrites a sing-box configuration so the host can switch
-// the running config between "system proxy mode" (no tun inbound, runs
-// unelevated) and "TUN mode" (exactly one tun inbound, runs under the
-// LocalSystem service).
-//
-// It is deliberately the only place in the Go code that edits sing-box config
-// JSON. The transform is narrow and mechanical, and keeping it isolated is
-// what makes it possible to prove that a user's config survives the round trip
-// without losing keys this build has never heard of — a config is user data,
-// not a template we own.
-//
-// The field names are pinned to the locked core, sing-box 1.14.4, rather than
-// to an older release's documentation: inet4_address/inet6_address were
-// deprecated in 1.10.0 and *removed* in 1.12.0, so emitting them makes the
-// core refuse to start. The accepted address field is the "address" array of
-// CIDR prefixes. A wrong guess here only surfaces at the core process, where
-// the message is far less specific than a unit test's.
-//
-// Errors that describe a value the user chose (adapter name, stack, MTU,
-// address) are written in Chinese because they reach the UI through the host's
-// error path; errors about the config document itself are internal English
-// errors, in the style of the neighbouring packages.
+// Package tunconfig injects one TUN inbound into the host document.
+// The shared Mihomo compiler translates the result for the Windows service.
 package tunconfig
 
 import (
@@ -32,9 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"clash-halo/mihomo"
 )
 
-// Stacks accepted by sing-box 1.14.4. Anything else is rejected at option
+// Supported TUN stacks. Anything else is rejected at option
 // validation instead of at core start-up.
 const (
 	StackSystem = "system"
@@ -51,7 +33,7 @@ const (
 	// MinMTU and MaxMTU bound the MTU when it is written at all. Below 1280 the
 	// tunnel cannot carry IPv6, and above 65535 the core rejects the value.
 	MinMTU = 1280
-	// MaxMTU is the largest MTU sing-box accepts.
+	// MaxMTU is the largest MTU Mihomo accepts.
 	MaxMTU = 65535
 
 	// MaxAdapterNameBytes bounds the adapter name. The name travels through
@@ -64,9 +46,9 @@ const (
 var (
 	// ErrInvalidAdapterName rejects a missing or Windows-illegal adapter name.
 	ErrInvalidAdapterName = errors.New("TUN 网卡名称无效")
-	// ErrInvalidStack rejects a stack sing-box does not implement.
+	// ErrInvalidStack rejects a stack Mihomo does not implement.
 	ErrInvalidStack = errors.New("TUN 协议栈无效")
-	// ErrInvalidMTU rejects an MTU outside what sing-box accepts.
+	// ErrInvalidMTU rejects an MTU outside what Mihomo accepts.
 	ErrInvalidMTU = errors.New("TUN MTU 无效")
 	// ErrInvalidAddress rejects an address that is not a CIDR prefix.
 	ErrInvalidAddress = errors.New("TUN 地址无效")
@@ -76,11 +58,11 @@ var (
 
 // Options describes the tun inbound to inject.
 type Options struct {
-	// AdapterName is the Windows adapter name (sing-box interface_name).
+	// AdapterName is the Windows adapter name (Mihomo interface_name).
 	AdapterName string
 	// Stack is one of StackSystem, StackGvisor or StackMixed.
 	Stack string
-	// Address is the IPv4 CIDR prefix, e.g. "172.19.0.1/30".
+	// Address records the IPv4 prefix in the host document.
 	Address string
 	// Address6 is the IPv6 CIDR prefix. It must stay non-empty while
 	// StrictRoute is enabled: sing-tun's Windows backend adds a WFP "block
@@ -89,26 +71,18 @@ type Options struct {
 	Address6 string
 	// MTU is written only when non-zero.
 	MTU int
-	// AutoRoute lets sing-box install the routes for the tunnel.
+	// AutoRoute lets Mihomo install the routes for the tunnel.
 	AutoRoute bool
 	// StrictRoute additionally prevents traffic from bypassing the tunnel.
 	StrictRoute bool
 }
 
-// DefaultOptions returns the options that reproduce
-// tests/fixtures/singbox/tun_inbound.json exactly.
-//
-// The fixture is the shared, pre-verified description of the inbound this
-// project runs. The stack is "mixed" rather than "gvisor": sing-box's mixed
-// stack hands TCP to the Windows stack and keeps gvisor only for UDP, which is
-// both faster and cheaper per connection than running every TCP stream through
-// a userspace stack. The pinned build carries the with_gvisor tag, so mixed is
-// available; "sing-box check" accepts it (verified against 1.14.4).
+// DefaultOptions matches tests/fixtures/halo/tun_inbound.json.
 func DefaultOptions() Options {
 	return Options{
 		AdapterName: "clash-halo",
 		Stack:       StackMixed,
-		Address:     "172.19.0.1/30",
+		Address:     mihomo.FakeIPBase + "/30",
 		Address6:    "fdfe:dcba:9876::1/126",
 		MTU:         9000,
 		AutoRoute:   true,
@@ -116,12 +90,7 @@ func DefaultOptions() Options {
 	}
 }
 
-// wireTunInbound is the exact key set sing-box 1.14.4 accepts for a tun
-// inbound.
-//
-// There is deliberately no inet4_address/inet6_address field here: those were
-// removed in sing-box 1.12.0 and the core refuses to start with them. A struct
-// (rather than a map) keeps the emitted key set reviewable at a glance.
+// wireTunInbound uses the address array expected by the shared compiler.
 type wireTunInbound struct {
 	Type          string   `json:"type"`
 	Tag           string   `json:"tag"`
@@ -153,7 +122,7 @@ func (opts Options) inbound() wireTunInbound {
 	}
 }
 
-// Validate checks Options against what sing-box 1.14.4 accepts and what
+// Validate checks Options against what the compiler accepts and what
 // Windows allows as an adapter name. It never touches the config document.
 func Validate(opts Options) error {
 	if err := validateAdapterName(opts.AdapterName); err != nil {
@@ -259,24 +228,6 @@ func SetAdapterName(raw []byte, name string) ([]byte, error) {
 	return json.Marshal(obj)
 }
 
-// HasTunInbound reports whether the config already declares a tun inbound.
-func HasTunInbound(raw []byte) (bool, error) {
-	obj, err := decodeObject(raw)
-	if err != nil {
-		return false, err
-	}
-	list, err := decodeInbounds(obj)
-	if err != nil {
-		return false, err
-	}
-	for _, in := range list {
-		if inboundType(in) == "tun" {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // AdapterName returns the interface_name of the tun inbound, or "" if none.
 //
 // The first tun inbound wins, which matches Inject's "replace in place"
@@ -305,17 +256,9 @@ func AdapterName(raw []byte) (string, error) {
 	return "", nil
 }
 
-// Inject returns raw with exactly one tun inbound built from opts and
-// route.auto_detect_interface set to true.
-//
-// An existing tun inbound is replaced where it stands so the surrounding
-// inbounds keep their order and any duplicate hand-edited tun inbounds are
-// collapsed; otherwise the new inbound is appended. route.auto_detect_interface
-// is forced to true because otherwise Windows routes the proxy's own outbound
-// traffic back into the tunnel, which is a silent, total loss of connectivity.
-//
-// DNS settings emitted by older Halo versions are normalized for the current
-// core. All unrelated keys are preserved. raw itself is never modified.
+// Inject replaces any existing TUN inbounds with a single one and normalizes
+// older DoH endpoints. The compiler derives interface detection from the TUN
+// inbound. Route options in saved configurations are left intact.
 func Inject(raw []byte, opts Options) ([]byte, error) {
 	if err := Validate(opts); err != nil {
 		return nil, err
@@ -358,51 +301,19 @@ func Inject(raw []byte, opts Options) ([]byte, error) {
 	}
 	obj["inbounds"] = encodedInbounds
 
-	route, err := decodeRoute(obj)
-	if err != nil {
-		return nil, err
+	if raw, ok := obj["route"]; ok {
+		var route map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &route); err != nil {
+			return nil, fmt.Errorf("%w: route must be an object: %v", ErrInvalidConfig, err)
+		}
 	}
-	route["auto_detect_interface"] = json.RawMessage("true")
-	encodedRoute, err := json.Marshal(route)
-	if err != nil {
-		return nil, fmt.Errorf("tunconfig: marshal route: %w", err)
-	}
-	obj["route"] = encodedRoute
 	repairDoHEndpoints(obj)
-	repairIPv6DNSRule(obj)
 
 	return json.Marshal(obj)
 }
 
-// Upgrades keep active.json, so TUN can start from an older generated config
-// before the UI generates a new one. Return NODATA for the old IPv6-off rule
-// to avoid the resolver retries triggered by REFUSED.
-func repairIPv6DNSRule(obj map[string]json.RawMessage) {
-	var dns map[string]json.RawMessage
-	if json.Unmarshal(obj["dns"], &dns) != nil {
-		return
-	}
-	var rules []json.RawMessage
-	if json.Unmarshal(dns["rules"], &rules) != nil {
-		return
-	}
-	changed := false
-	for i, raw := range rules {
-		var rule map[string]json.RawMessage
-		if json.Unmarshal(raw, &rule) == nil && len(rule) == 2 &&
-			string(rule["ip_version"]) == "6" && string(rule["action"]) == `"reject"` {
-			rules[i] = json.RawMessage(`{"ip_version":6,"action":"predefined","rcode":"NOERROR"}`)
-			changed = true
-		}
-	}
-	if changed {
-		dns["rules"], _ = json.Marshal(rules)
-		obj["dns"], _ = json.Marshal(dns)
-	}
-}
-
-// Older active configs put the full DoH URL in server. sing-box check accepts
-// it, but the first DNS exchange fails when sing-box builds its request URL.
+// A saved DoH URL can include a custom port and path. Split them before
+// passing the endpoint to the shared compiler.
 func repairDoHEndpoints(obj map[string]json.RawMessage) {
 	var dns map[string]json.RawMessage
 	if json.Unmarshal(obj["dns"], &dns) != nil {
@@ -447,48 +358,6 @@ func repairDoHEndpoints(obj map[string]json.RawMessage) {
 	}
 }
 
-// Strip removes every tun inbound, leaving all other keys untouched.
-//
-// A config with several tun inbounds (a hand-edited file, or two runs of a
-// broken build) loses all of them; route and every other key are returned
-// exactly as they were. When there is nothing to remove the input is returned
-// unchanged rather than re-encoded, so a no-op really is a no-op.
-func Strip(raw []byte) ([]byte, error) {
-	obj, err := decodeObject(raw)
-	if err != nil {
-		return nil, err
-	}
-	if _, ok := obj["inbounds"]; !ok {
-		return append([]byte(nil), raw...), nil
-	}
-	list, err := decodeInbounds(obj)
-	if err != nil {
-		return nil, err
-	}
-	next := make([]json.RawMessage, 0, len(list))
-	removed := false
-	for _, in := range list {
-		if inboundType(in) == "tun" {
-			removed = true
-			continue
-		}
-		next = append(next, in)
-	}
-	if !removed {
-		return append([]byte(nil), raw...), nil
-	}
-	encoded, err := json.Marshal(next)
-	if err != nil {
-		return nil, fmt.Errorf("tunconfig: marshal inbounds: %w", err)
-	}
-	obj["inbounds"] = encoded
-	return json.Marshal(obj)
-}
-
-// decodeObject parses raw as a JSON object.
-//
-// RawMessage values keep every untouched key byte-for-byte, which is what lets
-// Strip and Inject round-trip a config without understanding most of it.
 func decodeObject(raw []byte) (map[string]json.RawMessage, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, fmt.Errorf("%w: document is empty", ErrInvalidConfig)
@@ -519,26 +388,6 @@ func decodeInbounds(obj map[string]json.RawMessage) ([]json.RawMessage, error) {
 	return list, nil
 }
 
-// decodeRoute returns the route object, creating an empty one when route is
-// missing or null.
-func decodeRoute(obj map[string]json.RawMessage) (map[string]json.RawMessage, error) {
-	raw, ok := obj["route"]
-	if !ok || isNull(raw) {
-		return map[string]json.RawMessage{}, nil
-	}
-	var route map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &route); err != nil {
-		return nil, fmt.Errorf("%w: route must be an object: %v", ErrInvalidConfig, err)
-	}
-	if route == nil {
-		route = map[string]json.RawMessage{}
-	}
-	return route, nil
-}
-
-// inboundType returns the "type" of one inbound element, or "" if the element
-// is not a JSON object. A junk element is skipped rather than rejected so a
-// hand-edited config can still be stripped without losing data.
 func inboundType(raw json.RawMessage) string {
 	var view struct {
 		Type string `json:"type"`

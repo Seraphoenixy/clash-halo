@@ -1,0 +1,472 @@
+{
+  "native/mihomo/config_test.go": {
+    "TestRetiredHaloFieldsDoNotAffectCompiledConfig": "// 工程检查 配置编译兼容",
+    "TestProcessLookupForDesktopConnections": "// REQ-033",
+    "TestNaiveTransportAndTUN": "// REQ-028",
+    "TestRoutingAndResolvers": "// REQ-005",
+    "TestInvalidDocumentRejected": "// REQ-034"
+  },
+  "native/windows/cmd/halo-host/main_test.go": {
+    "TestAssertCoreRejectsWrongNameWithoutExecuting": "// 工程检查 内核文件校验",
+    "TestUIBinaryNameMatchesBuild": "// 工程检查 窗口入口名",
+    "TestAssertCoreRejectsCorrectlyNamedGarbage": "// 工程检查 内核文件校验",
+    "TestAssertCoreAcceptsRealCore": "// 工程检查 内核文件校验",
+    "TestHostStartedByUIDoesNotOpenAnotherWindow": "// REQ-013"
+  },
+  "native/windows/cmd/halo-host/tray_menu_test.go": {
+    "TestBuildTrayMenuMatchesVergeLayout": "// 工程检查 托盘菜单布局",
+    "TestTrayMenuModeSubmenu": "// REQ-046",
+    "TestTrayMenuProfilesAndProxies": "// REQ-046",
+    "TestTrayMenuTogglesAndManagement": "// REQ-046",
+    "TestBuildTrayMenuWithoutNodesKeepsTheEntry": "// REQ-046",
+    "TestTrayMenuKeepsSystemProxyClickableUnderTUN": "// REQ-021"
+  },
+  "native/windows/cmd/halo-host/trayicon_test.go": {
+    "TestTrayIconStaysIdleWhileOnlyTheCoreRuns": "// REQ-003",
+    "TestTrayTooltipAgreesWithTheIcon": "// REQ-003"
+  },
+  "native/windows/e2e/e2e_test.go": {
+    "TestHostEndToEnd": "// REQ-013",
+    "TestSecondInstanceHandsOff": "// REQ-013",
+    "TestHostRefusesWithoutCore": "// REQ-013",
+    "TestTrayHostExitsOnShutdown": "// REQ-015",
+    "TestStatusCLIReportsNotRunning": "// 工程检查 宿主诊断命令"
+  },
+  "native/windows/e2e/shutdown_flag_test.go": {
+    "TestShutdownFlagStopsTheHost": "// REQ-015",
+    "TestShutdownFlagWithoutHostSucceeds": "// REQ-015",
+    "TestShutdownFlagDoesNotNeedTheCore": "// REQ-015"
+  },
+  "native/windows/e2e/tun_e2e_test.go": {
+    "TestTunEndToEnd": "// REQ-021、REQ-023"
+  },
+  "native/windows/internal/app/app_test.go": {
+    "TestSnapshotGet": "// REQ-013",
+    "TestUnknownActionIsReported": "// 工程检查 管道未知动作",
+    "TestCoreStartWithoutConfigIsRefused": "// REQ-013",
+    "TestConfigApplyRejectsStructurallyInvalidConfig": "// REQ-034",
+    "TestConfigApplyRejectsHashMismatch": "// 工程检查 摘要校验",
+    "TestConfigApplyWritesActiveWhenCoreStopped": "// REQ-034",
+    "TestConfigApplyStartsCoreAndHealthChecks": "// REQ-034",
+    "TestModeChangesAreValidatedAndPersisted": "// REQ-005",
+    "TestTunUnavailableWithoutService": "// REQ-022",
+    "TestLogTailIsBoundedAndRedacted": "// REQ-042",
+    "TestSpeedTestRejectsEmptyEndpoints": "// REQ-036",
+    "TestSpeedTestCancel": "// REQ-036",
+    "TestSpeedTestCancelOwnsTaskAndWaitsForRelease": "// REQ-036",
+    "TestProbeClassifiesFailures": "// REQ-035",
+    "TestProbeDoesNotHangOnUnreachableProxy": "// REQ-006",
+    "TestProbeOneReadsRealBytesForDownload": "// REQ-006",
+    "TestSlowDownloadStillReportsARate": "// REQ-006",
+    "TestDownloadProbeRejectsEmptyBody": "// REQ-006",
+    "TestProbeTCPConnectsToTheNodesOwnPort": "// REQ-035",
+    "TestProbeUDPSilenceIsNotAVerdict": "// REQ-035",
+    "TestSpeedTestEmitsProgressAndFinish": "// REQ-036",
+    "TestTrayCatalogKeepsProfiles": "// REQ-046",
+    "TestTrayCatalogIsACopy": "// 工程检查 托盘目录隔离"
+  },
+  "native/windows/internal/app/auto_launch_test.go": {
+    "TestAutoLaunchSetReadsBackRegistryState": "// REQ-016",
+    "TestAutoLaunchSetReportsRegistryFailure": "// REQ-016",
+    "TestSnapshotGetRefreshesAutoLaunch": "// REQ-016"
+  },
+  "native/windows/internal/app/connections_test.go": {
+    "TestConnectionsUseTunController": "// REQ-009",
+    "TestParseClashConnections": "// REQ-009",
+    "TestParseClashConnectionsEmpty": "// REQ-009",
+    "TestIsLoopbackAddress": "// 工程检查 控制器地址检查"
+  },
+  "native/windows/internal/app/naive_probe_test.go": {
+    "TestNaiveH3UDPProbeDoesNotCrash": "// REQ-028、REQ-035"
+  },
+  "native/windows/internal/app/probe_egress_test.go": {
+    "TestPrepareProbeDocumentDropsActiveCore": "// REQ-037",
+    "TestProbeOnlyEmitsMihomoBindingOptions": "// REQ-037",
+    "TestPrepareProbeDocumentBindsEgress": "// REQ-037",
+    "TestBareEndpointProbeIsRejected": "// REQ-037",
+    "TestDoHRelayForwardsFromBoundSocket": "// REQ-037",
+    "TestDiscoverProbeEgressFindsAPhysicalPath": "// REQ-037",
+    "TestPhysicalResolverRequiresRelay": "// REQ-037",
+    "TestDNSRelayPublicUnderTun": "// REQ-037",
+    "TestProbeConfigThroughPhysicalEgress": "// REQ-037",
+    "TestTunBypassRunsProbeWithRealTun": "// REQ-037",
+    "TestTunBypassRawTCPWithRealTun": "// REQ-037",
+    "TestTunBypassDownloadWithRealTun": "// REQ-037",
+    "TestProbeConfigDoesNotDialActiveProxy": "// REQ-037",
+    "TestTunActiveWithBypassRejectsBareEndpoint": "// REQ-037",
+    "TestPrepareProbeDocumentRejectsActiveProxyOutbound": "// REQ-037"
+  },
+  "native/windows/internal/app/probe_test.go": {
+    "TestProbeListenerRejectsDifferentProxy": "// REQ-037",
+    "TestProbeWorkers": "// REQ-050",
+    "TestDownloadProbeDefaultsToSerial": "// 工程检查 下载默认并发",
+    "TestProbeConfigReportsCoreExitBeforeReadinessTimeout": "// REQ-006",
+    "TestProbeConfigRejectsInvalidDocuments": "// 工程检查 测量文档校验",
+    "TestProbeUDPCancelReleasesWaitingSocket": "// REQ-036",
+    "TestProbeProgressCountsCompletionsInOrder": "// REQ-036",
+    "TestReachabilityBatchUsesNodeTransport": "// REQ-035"
+  },
+  "native/windows/internal/app/proxy_endpoint_test.go": {
+    "TestMixedInboundPort": "// REQ-003"
+  },
+  "native/windows/internal/app/proxy_live_test.go": {
+    "TestLiveProxyAfterReboot": "// REQ-003、REQ-017"
+  },
+  "native/windows/internal/app/recovery_test.go": {
+    "TestUnexpectedExitRestartsOwnedCore": "// REQ-020",
+    "TestUnexpectedExitRespectsChangesDuringBackoff": "// REQ-020",
+    "TestRecoveryStopsAtRetryLimit": "// REQ-020"
+  },
+  "native/windows/internal/app/resume_test.go": {
+    "TestResumeCoreStartsWhatWasRunningLastSession": "// REQ-016",
+    "TestResumeCoreDoesNothingWhenNotWanted": "// REQ-016",
+    "TestCoreStopClearsResumeIntent": "// REQ-016",
+    "TestResumeCoreReportsMissingConfig": "// REQ-016",
+    "TestResumeCoreIsQuietWhenNothingWasEverApplied": "// REQ-016",
+    "TestCoreResumeSetDoesNotTouchTheRunningCore": "// REQ-016"
+  },
+  "native/windows/internal/app/session_test.go": {
+    "TestSpeedSessionKeepsResultsAfterBatchFinishes": "// REQ-006",
+    "TestSpeedSessionStartsOnlyTheMetricItRemeasures": "// REQ-006",
+    "TestSpeedForgetDropsEveryMetricForOneNode": "// REQ-007",
+    "TestClientCountZeroKeepsSpeedTaskRunning": "// REQ-014",
+    "TestSessionGetKeepsResultsAfterClientDisconnect": "// REQ-014",
+    "TestTrafficMonitorCountsProxyDeltaOnly": "// REQ-041",
+    "TestTrafficMonitorResetsWhenCoreChanges": "// REQ-041",
+    "TestReachabilityReplacesOnlyPortResults": "// REQ-035"
+  },
+  "native/windows/internal/app/tun_test.go": {
+    "TestTunEnablePreservesNaiveQUIC": "// REQ-028",
+    "TestTunOfferedWhenServicePresent": "// REQ-021",
+    "TestTunUnavailableWithoutServiceBinary": "// REQ-022",
+    "TestTunEnableWithoutActiveConfigFailsBeforeInstall": "// REQ-021",
+    "TestTunEnableRejectsBadOptions": "// REQ-021",
+    "TestTunEnableUsesService": "// REQ-021",
+    "TestShutdownStopsTun": "// REQ-015",
+    "TestRefusedPromptRestoresNormalCore": "// REQ-022、REQ-023",
+    "TestShouldRestoreCore": "// REQ-023",
+    "TestTunServiceReloadsOnNodeSelect": "// REQ-021",
+    "TestTunServiceFailureFoldsIntoSnapshot": "// REQ-023",
+    "TestTunServiceUnreachableIsToleratedThenFailed": "// REQ-023",
+    "TestTunServiceInstallInvokesInstaller": "// REQ-022",
+    "TestTunServiceInstallRefusedWhileEnabled": "// REQ-022",
+    "TestTunServiceUninstallStopsTunFirst": "// REQ-022",
+    "TestTunServiceStatusReportsBackend": "// REQ-022",
+    "TestFirstTunEnableInstallsService": "// REQ-022",
+    "TestFirstTunEnableCancelledKeepsTunOff": "// REQ-022",
+    "TestTunWithoutServiceBinaryIsUnavailable": "// REQ-022",
+    "TestTunServiceUpdatesWhenCoreChanges": "// REQ-022",
+    "TestTunServiceNotReinstalledWhenCoreMatches": "// REQ-022",
+    "TestTunServiceRefreshedWhenCoreRuntimeMissing": "// REQ-022",
+    "TestRestoreNormalCoreDeclinesWhileTunnelHoldsThePort": "// REQ-023",
+    "TestTunClearsStaleSystemProxy": "// REQ-021",
+    "TestSystemProxyAndTunAreMutuallyExclusive": "// REQ-021"
+  },
+  "native/windows/internal/app/upgrade_test.go": {
+    "TestUpgradeResumesProxyAfterCoreListens": "// REQ-004",
+    "TestUpgradeCaptureRequiresActiveProxy": "// REQ-004",
+    "TestNoProxyTakeoverOnOrdinaryStartOrChangedSettings": "// REQ-019",
+    "TestMixedListenerMustBelongToNewCore": "// REQ-003、REQ-019"
+  },
+  "native/windows/internal/apply/apply_test.go": {
+    "TestApplyRejectsAnEmptyConfig": "// REQ-034",
+    "TestApplyPromotesStartsAndCommits": "// REQ-034",
+    "TestApplyValidationFailureLeavesTheLiveConfigAlone": "// REQ-034",
+    "TestApplyStartFailureRollsBack": "// REQ-034",
+    "TestApplyHealthFailureStopsAndRollsBack": "// REQ-034",
+    "TestApplyInTunModeReloadsInsteadOfPromoting": "// REQ-021",
+    "TestApplyPreservesActiveNodeWithoutNodeMetadata": "// REQ-034"
+  },
+  "native/windows/internal/autolaunch/autolaunch_windows_test.go": {
+    "TestSpecCommandQuotesSpacedPathsAndMatchesExecutable": "// 工程检查 启动项转义与匹配",
+    "TestMatchesUnquotedExecutable": "// 工程检查 启动项转义与匹配",
+    "TestMatchesExecutableCaseInsensitive": "// 工程检查 启动项转义与匹配"
+  },
+  "native/windows/internal/configstore/configstore_test.go": {
+    "TestActivePathPrefersThePromotedConfig": "// 工程检查 活动配置及摘要",
+    "TestCandidateVerifiesClaimedHash": "// 工程检查 活动配置及摘要",
+    "TestPromoteKeepsThePreviousConfig": "// 工程检查 活动配置及摘要",
+    "TestFirstApplyFailureClearsTheRecord": "// 工程检查 活动配置及摘要"
+  },
+  "native/windows/internal/connapi/connapi_test.go": {
+    "TestListSendsBearerSecret": "// 工程检查 控制器认证",
+    "TestListRejectsNonLoopbackController": "// 工程检查 控制器地址检查",
+    "TestListWithoutRunningCore": "// REQ-009",
+    "TestCloseEscapesIDAndSendsSecret": "// REQ-040",
+    "TestControllerCacheInvalidatesOnChange": "// 工程检查 控制器缓存"
+  },
+  "native/windows/internal/contract/contract_test.go": {
+    "TestDecodeRequestAcceptsValid": "// 工程检查 管道帧编码与校验",
+    "TestDecodeRequestRejectsWrongVersion": "// 工程检查 管道帧编码与校验",
+    "TestDecodeRequestRejectsMissingAction": "// 工程检查 管道帧编码与校验",
+    "TestDecodeParams": "// 工程检查 管道帧编码与校验",
+    "TestEncodeNeverEmbedsRawNewline": "// 工程检查 管道帧编码与校验",
+    "TestEncodeSingleLinePerFrame": "// 工程检查 管道帧编码与校验",
+    "TestParseLines": "// 工程检查 管道帧编码与校验",
+    "TestErrorObjFormatting": "// 工程检查 管道帧编码与校验",
+    "TestResponseShapeMatchesRust": "// 工程检查 管道帧编码与校验"
+  },
+  "native/windows/internal/contract/pipe_name_test.go": {
+    "TestPipeNameForVectors": "// 工程检查 管道名派生",
+    "TestPipeNameForNormalises": "// 工程检查 管道名派生"
+  },
+  "native/windows/internal/core/core_test.go": {
+    "TestBoundedCrashBackoff": "// REQ-020",
+    "TestStopWaitsForChildExit": "// REQ-015",
+    "TestStartImmediatelyAfterStop": "// 工程检查 进程启动时序",
+    "TestStopDoesNotReportUnexpectedExit": "// REQ-020",
+    "TestCrashStillReportsUnexpectedExit": "// REQ-020",
+    "TestStartWhileRunningStillRejected": "// 工程检查 进程重复启动"
+  },
+  "native/windows/internal/corelife/corelife_test.go": {
+    "TestStartUpdatesTheSnapshot": "// REQ-013",
+    "TestStartIsRefusedWhileTunOwnsTheMachine": "// REQ-021",
+    "TestStartFailureMarksTheCoreFailed": "// REQ-013",
+    "TestStartAlreadyRunningIsNotAnErrorState": "// REQ-013",
+    "TestStopClearsTheWantedFlag": "// REQ-016",
+    "TestStopWhenNotRunningIsReported": "// REQ-015",
+    "TestStopBeforeExitCallbackClearsIntent": "// REQ-020",
+    "TestResumeRespectsIntentAndMissingConfig": "// REQ-016"
+  },
+  "native/windows/internal/elevate/elevate_test.go": {
+    "TestQuoteArg": "// 工程检查 提权调用与参数",
+    "TestQuoteArgsJoins": "// 工程检查 提权调用与参数",
+    "TestIsCanceled": "// 工程检查 提权调用与参数",
+    "TestStructLayoutMatchesSDK": "// 工程检查 提权调用与参数",
+    "TestStartExercisesShellExecuteEx": "// 工程检查 提权调用与参数",
+    "TestWaitTimesOutWithoutLying": "// 工程检查 提权调用与参数",
+    "TestStartMissingFileIsNotARefusal": "// 工程检查 提权调用与参数",
+    "TestStartRejectsEmptyPath": "// 工程检查 提权调用与参数",
+    "TestCloseIsIdempotent": "// 工程检查 提权调用与参数"
+  },
+  "native/windows/internal/ipc/server_test.go": {
+    "TestRequestResponseRoundTrip": "// 工程检查 管道连接与访问控制",
+    "TestFailedActionCarriesError": "// 工程检查 管道连接与访问控制",
+    "TestMalformedRequestKeepsConnection": "// 工程检查 管道连接与访问控制",
+    "TestRequestsAreSerialised": "// 工程检查 管道连接与访问控制",
+    "TestReadActionRunsWhileCommandIsInFlight": "// 工程检查 管道连接与访问控制",
+    "TestOversizedRequestIsRejectedNotSilentlyClosed": "// 工程检查 管道连接与访问控制",
+    "TestBroadcastReachesSubscribedClients": "// 工程检查 管道连接与访问控制",
+    "TestHostExitingSurvivesTheImmediateClose": "// 工程检查 管道连接与访问控制",
+    "TestSubscribeWithoutEnabledFieldIsRejected": "// 工程检查 管道连接与访问控制",
+    "TestUnsubscribedClientGetsNoEvents": "// 工程检查 管道连接与访问控制",
+    "TestClientCountTracksConnections": "// 工程检查 管道连接与访问控制",
+    "TestSecurityDescriptorRestrictsToCurrentUser": "// 工程检查 管道连接与访问控制",
+    "TestEmptyDescriptorIsRefused": "// 工程检查 管道连接与访问控制",
+    "TestHandlerPanicBecomesErrorResponse": "// 工程检查 管道连接与访问控制"
+  },
+  "native/windows/internal/logs/logs_test.go": {
+    "TestRedactorRemovesSecrets": "// REQ-042",
+    "TestRedactorLongestFirst": "// REQ-042",
+    "TestRotatingRespectsByteBudget": "// 工程检查 日志轮转",
+    "TestRotatingRedactsBeforeWriting": "// REQ-042",
+    "TestRotatingCapsLineLength": "// 工程检查 日志行长度",
+    "TestTailReadsLastLines": "// REQ-042",
+    "TestTailOnMissingFileIsEmpty": "// REQ-042",
+    "TestTailBoundsRequestSize": "// 工程检查 日志行长度",
+    "TestTailBackwardScanMatchesFullWindow": "// 工程检查 日志反向读取",
+    "TestTailTimestampsAreStableAcrossPolls": "// 工程检查 日志时间戳",
+    "TestTailSeqIsStableAndIncreasing": "// 工程检查 日志序列",
+    "TestTailUnstampedLinesStillParse": "// 工程检查 日志格式",
+    "TestWriteStampsEveryLine": "// 工程检查 日志时间戳",
+    "TestTailSmallMaxBytesStillHonoursCap": "// 工程检查 日志行长度"
+  },
+  "native/windows/internal/state/state_test.go": {
+    "TestOpenUsesCurrentHostVersionAfterUpgrade": "// 工程检查 运行记录版本",
+    "TestOpenCreatesDefaults": "// 工程检查 运行记录初值",
+    "TestUpdatePersistsAndBumpsVersion": "// 工程检查 状态版本",
+    "TestCorruptSnapshotIsQuarantinedNotFatal": "// 工程检查 运行记录隔离",
+    "TestSystemProxyRoundTrip": "// REQ-018",
+    "TestSnapshotJSONFieldNames": "// 工程检查 快照字段",
+    "TestConcurrentUpdatesRaceFree": "// 工程检查 并发快照",
+    "TestRestartClearsTunProcessDetails": "// REQ-017",
+    "TestDisabledTunSnapshotDropsStaleMessage": "// REQ-017",
+    "TestRetiredTunStateIsNotPublishedOnRestart": "// REQ-017",
+    "TestCoreWantedSurvivesRestartWhileStateDoesNot": "// REQ-016",
+    "TestExplicitStopClearsCoreWanted": "// REQ-016",
+    "TestLegacySnapshotWithoutCoreWantedInfersIntent": "// REQ-016",
+    "TestLegacyStoppedSnapshotDoesNotWantCore": "// REQ-016",
+    "TestLegacyCleanShutdownWithAppliedConfigStillWantsCore": "// REQ-016",
+    "TestExplicitCoreWantedFalseOverridesAppliedConfig": "// REQ-016"
+  },
+  "native/windows/internal/sysproxy/sysproxy_test.go": {
+    "TestSameStateDetectsForeignChange": "// REQ-018",
+    "TestBypassIsNotAConflict": "// REQ-018",
+    "TestEndpointFormatting": "// 工程检查 端点格式",
+    "TestDefaultBypassCoversLoopback": "// 工程检查 旁路地址",
+    "TestNormalizeServer": "// 工程检查 代理地址规范化",
+    "TestSupported": "// 工程检查 平台支持判定"
+  },
+  "native/windows/internal/tray/menu_test.go": {
+    "TestCompileAssignsUniqueIDs": "// 工程检查 菜单标识分配",
+    "TestCompileNestedIdsAreUnambiguous": "// 工程检查 菜单标识分配"
+  },
+  "native/windows/internal/tunadmin/tunadmin_test.go": {
+    "TestInstallRefusesWhileTunIsActive": "// REQ-022",
+    "TestStatusExplainsAReachableService": "// REQ-022",
+    "TestUninstallStopsTunFirstAndRefreshes": "// REQ-022"
+  },
+  "native/windows/internal/tunconfig/tunconfig_test.go": {
+    "TestInjectMatchesFixtureInbound": "// 工程检查 隧道配置注入",
+    "TestFixtureAndOutputHaveNoLegacyAddressFields": "// 工程检查 隧道配置注入",
+    "TestInjectAppendsOrReplacesExactlyOneTun": "// 工程检查 隧道配置注入",
+    "TestInjectRepairsPreviouslyGeneratedDoH": "// 工程检查 隧道配置注入",
+    "TestInjectLeavesMihomoRoutingAndDNSIntact": "// 工程检查 隧道配置注入",
+    "TestInjectPreservesEverythingElse": "// 工程检查 隧道配置注入",
+    "TestInjectPreservesNaiveTransport": "// 工程检查 隧道配置注入",
+    "TestInjectDoesNotMutateInput": "// 工程检查 隧道配置注入",
+    "TestAdapterName": "// 工程检查 隧道配置注入",
+    "TestInjectRejectsInvalidOptions": "// 工程检查 隧道配置注入",
+    "TestInjectAcceptsBoundaryOptions": "// 工程检查 隧道配置注入",
+    "TestMalformedInputIsRejectedNotPanicked": "// 工程检查 隧道配置注入",
+    "TestInjectRejectsBrokenRoute": "// 工程检查 隧道配置注入",
+    "TestInjectReturnsCompactJSON": "// 工程检查 隧道配置注入",
+    "TestCoreCheckInjectedConfig": "// 工程检查 隧道配置注入"
+  },
+  "native/windows/internal/tunservice/acl_test.go": {
+    "TestDefaultProtectedDirIgnoresEnvironment": "// 工程检查 受保护目录权限",
+    "TestVerifyProtectedDirRejectsUserWritableDirectory": "// 工程检查 受保护目录权限",
+    "TestVerifyProtectedDirAcceptsProgramFiles": "// 工程检查 受保护目录权限"
+  },
+  "native/windows/internal/tunservice/approved_test.go": {
+    "TestApprovedCorePin": "// 工程检查 内核摘要固定"
+  },
+  "native/windows/internal/tunservice/config_test.go": {
+    "TestConfigRoundTrip": "// 工程检查 服务安装路径约束",
+    "TestConfigRejectsEscapes": "// 工程检查 服务安装路径约束",
+    "TestWithin": "// 工程检查 服务安装路径约束",
+    "TestCopyFileReplaces": "// 工程检查 服务安装路径约束"
+  },
+  "native/windows/internal/tunservice/configcheck_test.go": {
+    "TestCheckConfigForTunAcceptsFixture": "// 工程检查 提权配置校验",
+    "TestCheckConfigForTunRejections": "// 工程检查 提权配置校验",
+    "TestCheckConfigForTunAllowsHarmlessFields": "// 工程检查 提权配置校验",
+    "TestCheckConfigForTunRejectsOversize": "// 工程检查 提权配置校验",
+    "TestResolveUnderRootRejectsEscapes": "// 工程检查 提权配置校验",
+    "TestIsLoopbackEndpoint": "// 工程检查 提权配置校验",
+    "TestValidateAdapterName": "// 工程检查 提权配置校验"
+  },
+  "native/windows/internal/tunservice/connections_test.go": {
+    "TestConnectionBridgeRestrictsPrivilegedController": "// 工程检查 提权控制器访问范围"
+  },
+  "native/windows/internal/tunservice/controller_test.go": {
+    "TestControllerStartStop": "// REQ-021",
+    "TestControllerRestartRecreatesCore": "// REQ-024",
+    "TestControllerRestartIsIgnoredWithoutARunningCore": "// REQ-024",
+    "TestControllerResumeWaitsForPhysicalNetwork": "// REQ-024",
+    "TestControllerResumeLeavesTunnelAloneWithoutPhysicalNetwork": "// REQ-024",
+    "TestControllerRetriesAdapterConflict": "// REQ-021",
+    "TestControllerRetriesInvalidAdapterDevice": "// REQ-021",
+    "TestControllerRejectsInvalidConfig": "// REQ-021",
+    "TestControllerStopsWhenHostExits": "// REQ-015",
+    "TestPipeRoundTrip": "// 工程检查 服务管道",
+    "TestUnknownActionIsRejected": "// 工程检查 服务命令",
+    "TestControllerShutdownStopsCore": "// REQ-015"
+  },
+  "native/windows/internal/tunservice/health_test.go": {
+    "TestEgressWatchdogRestartsWhenTheTunnelIsBroken": "// REQ-024",
+    "TestEgressWatchdogRestartsWhenOnlyTheProxyOutboundFails": "// REQ-024",
+    "TestEgressWatchdogToleratesDirectFailureWhenProxyWorks": "// REQ-024",
+    "TestEgressWatchdogUsesDirectVerdictWithoutProxyOutbound": "// REQ-024",
+    "TestEgressWatchdogIgnoresTransientFailures": "// REQ-024",
+    "TestEgressWatchdogLeavesTheTunnelAloneWithoutPhysicalNetwork": "// REQ-024",
+    "TestEgressWatchdogRespectsRestartCooldown": "// REQ-024",
+    "TestEgressWatchdogStopsWithTheCore": "// REQ-024",
+    "TestCoreEgressProbeReadsTheDelayEndpoint": "// 工程检查 出站探测请求",
+    "TestClashControllerReadsEndpointAndSecret": "// 工程检查 控制器地址",
+    "TestProxyOutboundTagSkipsBuiltInOutbounds": "// 工程检查 出站标签"
+  },
+  "native/windows/internal/tunservice/install_test.go": {
+    "TestPrepareFilesStagesBothExecutables": "// REQ-022",
+    "TestPrepareFilesRejectsMissingCore": "// REQ-022",
+    "TestInstallRequiresElevation": "// REQ-022",
+    "TestServiceConfigNamesTheServiceType": "// REQ-022"
+  },
+  "native/windows/internal/tunservice/netready_windows_test.go": {
+    "TestHasPhysicalDefaultRouteIgnoresTheTunnel": "// REQ-024",
+    "TestPhysicalEgressNeedsAPhysicalAdapter": "// REQ-024",
+    "TestProbePhysicalEgressFallsBackToIPv6": "// REQ-024",
+    "TestProbePhysicalEgressNeverDialsWithoutAnAddress": "// REQ-024"
+  },
+  "native/windows/internal/tunservice/power_test.go": {
+    "TestIsResumePowerEvent": "// REQ-024"
+  },
+  "native/windows/internal/tunservice/protocol_test.go": {
+    "TestPipeNameMatchesContractSuffix": "// 工程检查 服务管道协议",
+    "TestDecodeRequest": "// 工程检查 服务管道协议",
+    "TestPipeSDDLRejectsInvalidSID": "// 工程检查 服务管道协议",
+    "TestAdapterVariant": "// 工程检查 服务管道协议"
+  },
+  "native/windows/internal/tunsup/proc_test.go": {
+    "TestIsAdapterConflictRequiresBothHalves": "// 工程检查 进程与适配器诊断",
+    "TestAdapterExistsRejectsEmptyName": "// 工程检查 进程与适配器诊断",
+    "TestRotateLogKeepsOnePreviousFile": "// 工程检查 进程与适配器诊断",
+    "TestTailTextStartsAtOffsetAndStripsANSI": "// 工程检查 进程与适配器诊断",
+    "TestTailTextWithoutNewBytesIsEmpty": "// 工程检查 进程与适配器诊断",
+    "TestProcessStateDistinguishesAliveAndGone": "// 工程检查 进程与适配器诊断"
+  },
+  "src-tauri/src/cleanup.rs": {
+    "invalidity_requires_failure_and_no_success": "// REQ-007、REQ-111",
+    "cleanup_is_scoped_and_reversible": "// REQ-032、REQ-113"
+  },
+  "src-tauri/src/tests.rs": {
+    "generated_documents_omit_retired_fields": "// 工程检查 配置字段兼容",
+    "import_legacy_formats_and_reject_malformed_rows": "// REQ-002、REQ-108",
+    "naive_h3_is_a_distinct_endpoint": "// REQ-028、REQ-108",
+    "subscription_counts_only_update_changed_owners": "// REQ-026、REQ-107",
+    "invalid_refresh_does_not_erase_subscription": "// REQ-026、REQ-107",
+    "backup_preserves_tls_and_rejects_wrong_password": "// REQ-010、REQ-043、REQ-123、REQ-124",
+    "import_formats_and_rules": "// REQ-005、REQ-114",
+    "pipe_matches_host": "// 工程检查 管道名派生",
+    "existing_database": "// 工程检查 数据库兼容",
+    "transport_specific_reachability": "// REQ-035、REQ-116",
+    "routing_storage_contract": "// REQ-034、REQ-050、REQ-115"
+  },
+  "src-tauri/src/unlock/tests.rs": {
+    "netflix_uses_cdn_catalogue_and_redirect": "// REQ-008、REQ-118",
+    "disney_exchanges_device_and_refresh_tokens": "// REQ-008、REQ-118",
+    "youtube_and_prime_require_page_markers": "// REQ-008、REQ-118",
+    "ai_region_and_risk": "// REQ-008、REQ-118",
+    "spotify_and_tiktok_denials_and_fallbacks": "// REQ-008、REQ-118",
+    "distinct_bilibili_titles_and_bahamut_playback": "// REQ-008、REQ-118",
+    "refuses_missing_core_or_invalid_port": "// REQ-008",
+    "restores_legacy_sweeps_and_persists_progress_on_cancel": "// REQ-038",
+    "limits_concurrency_and_aborts_active_requests": "// REQ-038",
+    "requires_the_assigned_proxy": "// REQ-039",
+    "live_unlock": "// REQ-008、REQ-118",
+    "device_denial_is_not_a_playback_verdict": "// REQ-039",
+    "canceled_refresh_keeps_previous_results_for_the_same_node": "// REQ-038"
+  },
+  "src/client.test.ts": {
+    "requires a live listener and a running core for the Windows switch": "// REQ-003",
+    "invalidates the last successful poll when the host disconnects": "// REQ-017",
+    "discards a late success after the status request timed out": "// REQ-017",
+    "reads runtime state and dispatches the selected id alone": "// REQ-029",
+    "shows one reachability task and reads each node": "// REQ-035",
+    "keeps four metrics distinct": "// REQ-006",
+    "restores the system proxy before stopping the core": "// REQ-015",
+    "applies an empty routing table without re-seeding it": "// REQ-005",
+    "skips local subscriptions in proxy updates": "// REQ-025"
+  },
+  "src/tableData.test.ts": {
+    "按分组汇总节点并限定订阅选项": "// REQ-030、REQ-110",
+    "区分未分组、全部和本地": "// REQ-030",
+    "叠加协议、名称、地址和端口": "// REQ-030",
+    "普通单击替换选择，Ctrl 或复选框切换单个节点": "// REQ-011",
+    "Shift 按排序后的列表正反向选择，保留固定起点": "// REQ-011",
+    "选择范围不会包含已被筛选掉的节点": "// REQ-011",
+    "按连接 ID 和真实间隔计算速率，首次采样不显示虚构速率": "// REQ-041",
+    "重用 ID 的新连接不沿用旧计数": "// REQ-041",
+    "匹配规则内容、IP、进程和代理链，按数值排序": "// REQ-009、REQ-048"
+  },
+  "src/unlock.test.ts": {
+    "转换地区代码并显示中文名": "// REQ-008、REQ-118",
+    "保留诊断信息和未检测状态": "// REQ-008",
+    "统计有效结果，忽略未测项": "// REQ-008",
+    "节点或模式变化时标记来源": "// REQ-038、REQ-119"
+  },
+  "tools/test_tray_icons.py": {
+    "test_generation_only_writes_data": "// 工程检查 托盘图标生成",
+    "test_icon_offsets_and_256px_size": "// 工程检查 托盘图标生成"
+  }
+}

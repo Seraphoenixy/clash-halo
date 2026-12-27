@@ -114,7 +114,7 @@ func newHarness(t *testing.T) *harness {
 		Supervisor:   h.super,
 		Log:          &fakeLog{},
 		Redactor:     &fakeRedactor{},
-		CorePath:     "sing-box.exe",
+		CorePath:     "mihomo.exe",
 		ReconcileTun: func() {},
 		ReloadTun: func(string, string, int) *contract.ErrorObj {
 			h.reloadCalls++

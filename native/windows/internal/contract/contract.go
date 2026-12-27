@@ -1,21 +1,20 @@
-// Package contract mirrors packages/contracts: one JSON object per line,
+// Package contract mirrors src-tauri/src/platform.rs: one JSON object per line,
 // discriminated by presence of `action`, `event` or `ok`.
 //
-// The Go side must never invent fields the Dart side does not know about, so
+// The Go side must never invent fields the Rust side does not know about, so
 // structs here are the single source of truth for wire names.
 package contract
 
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-// ProtocolVersion must stay in sync with kProtocolVersion in Dart.
+// ProtocolVersion must stay in sync with kProtocolVersion in Rust.
 const ProtocolVersion = 1
 
 // PipeName is the production pipe. The version suffix allows a second
@@ -48,8 +47,8 @@ func fnv64(s string) uint64 {
 	return h
 }
 
-// CoreExecutable is the bundled sing-box binary name.
-const CoreExecutable = "sing-box.exe"
+// CoreExecutable is the bundled Mihomo binary name.
+const CoreExecutable = "mihomo.exe"
 
 // Actions accepted by the host.
 const (
@@ -82,7 +81,7 @@ const (
 	// The host never owns the node database, so the tray menu's node list is a
 	// projection the UI keeps fresh rather than something the host reads.
 	ActionTrayPublish = "tray.publish"
-	// Connections are read from the sing-box Clash API by the host, because the
+	// Connections are read from the Mihomo Clash API by the host, because the
 	// controller is loopback-only and the UI has no HTTP stack pointed at it.
 	ActionConnectionsList  = "connections.list"
 	ActionConnectionsClose = "connections.close"
@@ -107,12 +106,12 @@ const (
 	EventTrayCommand = "tray.command"
 )
 
-// Error codes. Chinese descriptions live on the Dart side; the host only
+// Error codes. Chinese descriptions live on the Rust side; the host only
 // reports codes plus a short message.
 const (
 	ErrBadRequest    = "bad_request"
 	ErrUnknownAction = "unknown_action"
-	// Wire codes must match HaloErrorCode in packages/contracts: the UI switches
+	// Wire codes must match HaloErrorCode in src-tauri/src/platform.rs: the UI switches
 	// on these strings, so a mismatch silently degrades every error path.
 	ErrProtocolVersion    = "version_mismatch"
 	ErrNotReady           = "conflict"
@@ -178,7 +177,7 @@ type Event struct {
 	V     int    `json:"v"`
 	Event string `json:"event"`
 	Seq   int64  `json:"seq"`
-	// StateVersion lets a client order events against snapshots. The Dart
+	// StateVersion lets a client order events against snapshots. The Rust
 	// envelope has always parsed this field; leaving it out made every event
 	// claim version 0.
 	StateVersion int64 `json:"stateVersion"`
@@ -290,6 +289,3 @@ func ParseLines(buf []byte, maxLine int) ([][]byte, []byte, *ErrorObj) {
 		buf = buf[idx+1:]
 	}
 }
-
-// ErrUnknown is returned by dispatch when no handler matches.
-var ErrUnknown = errors.New("unknown action")

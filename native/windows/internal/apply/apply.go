@@ -81,7 +81,7 @@ type Deps struct {
 	ReconcileTun func()
 	// ReloadTun restarts the elevated core with the injected runtime config.
 	ReloadTun func(config, candidate string, previousPID int) *contract.ErrorObj
-	// Validate runs `sing-box check` (or a test double).
+	// Validate runs `mihomo -t` (or a test double).
 	Validate func(corePath, configPath string) error
 	// Rollback restores the previous config after a failed start/health check.
 	Rollback func(path, hash string, version int) error

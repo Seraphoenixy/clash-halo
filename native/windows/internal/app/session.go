@@ -13,7 +13,7 @@ import (
 
 // The host, not the UI, owns measurements for the lifetime of the process.
 //
-// Closing the window destroys the Flutter isolate. Anything stored there is
+// Closing the window destroys the WebView. Anything stored there is
 // therefore gone even though the tray, the proxy and the host are still
 // running. This session keeps the last speed reading per node and the traffic
 // counters in host memory; it is deliberately not written to disk, because
@@ -113,7 +113,12 @@ func (s *appSession) beginSpeed(taskID, metric string, nodeIDs []string, total i
 	// latency must not erase a download figure the user already earned.
 	for _, id := range nodeIDs {
 		if byMetric, ok := s.speed.results[id]; ok {
-			delete(byMetric, metric)
+			if metric == metricReachability {
+				delete(byMetric, metricTCP)
+				delete(byMetric, metricUDP)
+			} else {
+				delete(byMetric, metric)
+			}
 			if len(byMetric) == 0 {
 				delete(s.speed.results, id)
 			}
@@ -431,13 +436,17 @@ func (a *App) trafficGet(_ *contract.Request) (any, *contract.ErrorObj) {
 
 func (a *App) speedForget(req *contract.Request) (any, *contract.ErrorObj) {
 	var p struct {
-		NodeID string `json:"nodeId"`
+		NodeID  string   `json:"nodeId"`
+		NodeIDs []string `json:"nodeIds"`
 	}
 	if e := contract.DecodeParams(req, &p); e != nil {
 		return nil, e
 	}
 	if a.sess != nil {
 		a.sess.forgetSpeed(p.NodeID)
+		for _, id := range p.NodeIDs {
+			a.sess.forgetSpeed(id)
+		}
 	}
 	return map[string]any{"forgotten": p.NodeID}, nil
 }

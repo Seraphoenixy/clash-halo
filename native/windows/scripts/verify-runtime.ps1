@@ -22,7 +22,7 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 # The pipe name is derived from the data directory (contract.PipeNameFor), so it
-# has to be absolute here and normalised exactly as Go and Dart normalise it.
+# has to be absolute here and normalised exactly as Go and Rust normalise it.
 # With a relative path each side derives a different name, and the script then
 # reports a connection failure that has nothing to do with the host.
 if (-not [System.IO.Path]::IsPathRooted($Stage)) {
@@ -33,31 +33,9 @@ $hostExe = Join-Path $Stage 'halo-host.exe'
 $dataDir = Join-Path $Stage 'data'
 if (Test-Path $dataDir) { Remove-Item -Recurse -Force $dataDir }
 
-function Get-PipeName([string]$Base) {
-  # Mirrors Go's contract.PipeNameFor: filepath.Clean, backslashes to slashes,
-  # lower case, then FNV-1a 64 over the UTF-8 bytes as unpadded hex.
-  # BigInteger is used deliberately: PowerShell would promote an overflowing
-  # uint64 multiplication to a double and silently produce a different hash.
-  $s = ($Base -replace '\\', '/') -replace '/+', '/'
-  $s = $s.ToLowerInvariant()
-  if ([string]::IsNullOrEmpty($s)) { return 'clash-halo-host-v1' }
-  $h = [System.Numerics.BigInteger]14695981039346656037
-  $prime = [System.Numerics.BigInteger]1099511628211
-  $mask = [System.Numerics.BigInteger]::Pow(2, 64) - 1
-  foreach ($b in [System.Text.Encoding]::UTF8.GetBytes($s)) {
-    $h = $h -bxor [System.Numerics.BigInteger]$b
-    $h = ($h * $prime) -band $mask
-  }
-  # Go renders the uint64 with strconv.FormatUint, which emits the minimal
-  # number of digits, while BigInteger.ToString('x') keeps a leading zero for a
-  # value whose top nibble is zero. Left alone, the client looks for a pipe name
-  # one character longer than the host ever created.
-  $hex = $h.ToString('x').TrimStart('0')
-  if ([string]::IsNullOrEmpty($hex)) { $hex = '0' }
-  return 'clash-halo-host-v1-' + $hex
-}
+. (Join-Path $PSScriptRoot '../../../scripts/pipe-name.ps1')
 
-$pipeName = Get-PipeName $dataDir
+$pipeName = Get-HaloPipeName $dataDir
 
 # Self-check against the vectors pinned on both language sides. Without this a
 # drift in the derivation shows up as a confusing "cannot connect" instead of
@@ -68,14 +46,14 @@ $probes = @{
   'D:/project/clash-halo/.tmp/rt/data' = 'clash-halo-host-v1-a8b226546c3c1b3a'
 }
 foreach ($base in $probes.Keys) {
-  $got = Get-PipeName $base
-  if ($got -ne $probes[$base]) { throw "管道名派生与 Dart/Go 不一致：$base -> $got" }
+  $got = Get-HaloPipeName $base
+  if ($got -ne $probes[$base]) { throw "管道名派生与 Rust/Go 不一致：$base -> $got" }
 }
 Write-Host "stage     = $Stage"
 Write-Host "data dir  = $dataDir"
 Write-Host "pipe name = $pipeName"
-if (-not (Test-Path (Join-Path $Stage 'sing-box.exe'))) {
-  throw "缺少 $Stage\sing-box.exe：宿主会拒绝启动，请先放入锁定版本的内核"
+if (-not (Test-Path (Join-Path $Stage 'mihomo.exe'))) {
+  throw "缺少 $Stage\mihomo.exe：宿主会拒绝启动，请先放入锁定版本的内核"
 }
 
 Write-Host "== starting host (no tray) =="
@@ -168,7 +146,7 @@ if ($null -eq $exitCode) { $exitCode = 'n/a' }
 Write-Host "host exited code=$exitCode"
 
 Write-Host "== leftover processes =="
-# Only the core this host started is our business. The blanket "no sing-box may
+# Only the core this host started is our business. The blanket "no Mihomo may
 # exist" check failed on any machine that also runs its own proxy, which made
 # the script unusable exactly where it was most needed.
 if ($corePid) {

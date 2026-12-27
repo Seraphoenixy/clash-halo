@@ -41,7 +41,7 @@ func run() int {
 	uninstallMode := flag.Bool("uninstall", false, "停止并删除服务（需要管理员）")
 	statusMode := flag.Bool("status", false, "显示安装与运行状态")
 	configPath := flag.String("config", "", "受保护目录中的 service.json")
-	appDir := flag.String("app-dir", "", "应用目录（内含 sing-box.exe）")
+	appDir := flag.String("app-dir", "", "应用目录（内含 mihomo.exe）")
 	dataDir := flag.String("data-dir", "", "宿主数据目录")
 	// There is deliberately no --protected-dir. The elevated installer must
 	// not let its caller choose where a LocalSystem binary is written; that

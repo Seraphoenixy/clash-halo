@@ -18,7 +18,7 @@ func testConfig(t *testing.T) Config {
 	if err := os.MkdirAll(data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	core := filepath.Join(protected, "sing-box.exe")
+	core := filepath.Join(protected, "mihomo.exe")
 	if err := os.WriteFile(core, []byte("core"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestConfigRejectsEscapes(t *testing.T) {
 	base := testConfig(t)
 
 	outside := base
-	outside.CorePath = filepath.Join(t.TempDir(), "sing-box.exe")
+	outside.CorePath = filepath.Join(t.TempDir(), "mihomo.exe")
 	if err := outside.Validate(); err == nil {
 		t.Fatal("a core outside the protected directory must be rejected")
 	}

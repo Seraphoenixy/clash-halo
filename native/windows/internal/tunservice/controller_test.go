@@ -26,9 +26,9 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "check", "version":
+		case "-t", "-v":
 			os.Exit(0)
-		case "run":
+		case "-d":
 			runFakeCore(os.Args[2:])
 			return
 		case "sleep-host":
@@ -40,28 +40,11 @@ func TestMain(m *testing.M) {
 }
 
 func runFakeCore(args []string) {
-	configPath := ""
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-c" {
-			configPath = args[i+1]
-		}
+	var cfg struct{ Tun struct{ Device string } }
+	if err := json.NewDecoder(os.Stdin).Decode(&cfg); err != nil {
+		os.Exit(1)
 	}
-	adapter := "unknown"
-	if body, err := os.ReadFile(configPath); err == nil {
-		var doc struct {
-			Inbounds []struct {
-				Type          string `json:"type"`
-				InterfaceName string `json:"interface_name"`
-			} `json:"inbounds"`
-		}
-		if json.Unmarshal(body, &doc) == nil {
-			for _, in := range doc.Inbounds {
-				if in.Type == "tun" {
-					adapter = in.InterfaceName
-				}
-			}
-		}
-	}
+	adapter := cfg.Tun.Device
 	if path := os.Getenv("HALO_TEST_CORE_ATTEMPT_FILE"); path != "" {
 		if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 			fmt.Fprintln(f, adapter)

@@ -6,7 +6,7 @@ param(
   [string]$OutDir = '',
   # 安装包文件名，默认 clash-halo-<版本>-setup.exe。只有需要固定名字时才传。
   [string]$FileName = '',
-  # 版本号，覆盖 pubspec.yaml 里的。默认读 apps/flutter/pubspec.yaml 的 version。
+  # 版本号，覆盖 项目默认值。默认读 src-tauri/tauri.conf.json 的 version。
   [string]$Version = '',
   # 跳过 scripts/build-windows.ps1。只有在确认运行目录已经是本次产物时才用。
   [switch]$SkipBuild,
@@ -52,29 +52,14 @@ if ([string]::IsNullOrEmpty($OutDir)) { $OutDir = Join-Path $root 'build\release
 if (-not (Test-Path $script)) { throw "找不到安装脚本：$script" }
 
 # --- 版本号 ----------------------------------------------------------------
-# 版本只有一个来源：apps/flutter/pubspec.yaml 的 version（`0.1.0+1`）。宿主与
-# 外壳的版本资源也来自那里，两边不一致时「关于」面板与安装包的属性会各说一套。
 if ([string]::IsNullOrEmpty($Version)) {
-  $pubspec = Join-Path $root 'apps\flutter\pubspec.yaml'
-  $line = Get-Content $pubspec | Where-Object { $_ -match '^version:\s*' } | Select-Object -First 1
-  if (-not $line) { throw "apps\flutter\pubspec.yaml 里没有 version 行" }
-  $Version = ($line -replace '^version:\s*', '').Trim()
+  $Version = (Get-Content (Join-Path $root 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
 }
 if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?$') {
   throw "版本号无法解析：$Version（期望 x.y.z 或 x.y.z+build）"
 }
 $major, $minor, $patch = $Matches[1], $Matches[2], $Matches[3]
 $buildNumber = if ($Matches[4]) { $Matches[4] } else { '0' }
-# Two different versions, and conflating them is what put "0.1.0+1" in front of
-# users:
-#
-#   * $displayVersion is what a person reads — the installer's title bar, the
-#     Programs-and-Features row, the progress log. pubspec's `0.1.0+1` means
-#     "version 0.1.0, build 1"; the "+1" is a counter for the app store, not part
-#     of the version a user quotes. It stays three components.
-#   * $fileVersion is the PE version resource, which Windows requires to be four
-#     16-bit integers. The build number is the only honest place for "+1" to go,
-#     so it becomes the fourth component rather than being dropped.
 $displayVersion = "$major.$minor.$patch"
 $fileVersion = "$major.$minor.$patch.$buildNumber"
 foreach ($part in @($major, $minor, $patch, $buildNumber)) {
@@ -98,13 +83,8 @@ $payload = [ordered]@{
   'clash-halo.exe'      = '界面入口'
   'halo-host.exe'       = '后台宿主'
   'halo-tun-service.exe' = 'TUN 服务（首次启用时安装）'
-  'sing-box.exe'         = '代理内核'
-  'flutter_windows.dll' = 'Flutter 运行时'
-  'libcronet.dll'       = 'Naive 支持'
-  'native_assets.json'  = 'Flutter 原生资源清单'
-  'data\app.so'         = '界面快照'
-  'data\icudtl.dat'     = 'ICU 数据'
-  'data\flutter_assets\fonts\MaterialIcons-Regular.otf' = '图标字体'
+  'mihomo.exe'         = '代理内核'
+  'halo-cli.exe' = '命令行导入工具'
   'LICENSE'                                             = 'GPL-3.0-or-later 许可证'
 }
 $missing = @()
@@ -115,11 +95,6 @@ if ($missing.Count -gt 0) {
   throw ("运行目录缺少必要文件，安装包会以间接方式坏掉：`n  " +
     ($missing -join "`n  ") + "`n先运行 scripts\build-windows.ps1 产出完整运行目录。")
 }
-if (-not (Test-Path (Join-Path $BuildDir 'halo-cli.exe'))) {
-  # 只有命令行工具可缺：它不影响界面与代理，安装包里也有对应的 /nonfatal。
-  Write-Warning '运行目录里没有 halo-cli.exe：安装包不含命令行工具（不影响界面与代理）。'
-}
-
 # --- NSIS 编译器 -----------------------------------------------------------
 # 查找顺序：显式传入 → PATH → .tools\nsis → 已安装的 NSIS → 下载到 .tools。
 $nsisVersion = '3.12'
@@ -212,10 +187,10 @@ Write-Output "makensis 版本：$nsisVersionLine"
 # the installer and the uninstaller must show the same picture the taskbar and
 # the Start menu show. With MUI_ICON unset NSIS falls back to its own blue globe,
 # and that is exactly what shipped once.
-$iconPath = Join-Path $root 'apps\flutter\windows\runner\resources\app_icon.ico'
+$iconPath = Join-Path $root 'src-tauri/icons/icon.ico'
 if (-not (Test-Path $iconPath)) {
   throw ('找不到安装包图标：' + $iconPath +
-    '。它属于 Flutter 外壳资源；缺了它安装包会退回 NSIS 的默认图标，与应用窗口的图标不一致。')
+    '。它属于 Tauri资源；缺了它安装包会退回 NSIS 的默认图标，与应用窗口的图标不一致。')
 }
 $iconPath = (Resolve-Path $iconPath).Path
 
@@ -265,6 +240,7 @@ if (-not (Test-Path $outFile)) { throw "makensis 报告成功但没有生成 $ou
 # 载荷真的进去了、版本属性对得上，而不是只看 makensis 的退出码。
 $sevenZip = $null
 foreach ($candidate in @(
+    (Join-Path $root '.tools/7zip-26.06/full/7z.exe'),
     (Join-Path $env:ProgramFiles '7-Zip\7z.exe'),
     (Join-Path ${env:ProgramFiles(x86)} '7-Zip\7z.exe')
   )) {
@@ -283,7 +259,7 @@ if ($sevenZip) {
   if ($listing -notmatch 'NSIS') {
     throw "生成的安装包不是 NSIS 格式，产物可能已损坏：$outFile"
   }
-  $expected = @('clash-halo.exe', 'halo-host.exe', 'halo-tun-service.exe', 'sing-box.exe', 'libcronet.dll', 'flutter_windows.dll', 'app.so')
+  $expected = @('clash-halo.exe', 'halo-host.exe', 'halo-tun-service.exe', 'mihomo.exe', 'halo-cli.exe')
   $absent = @($expected | Where-Object { $listing -notmatch [regex]::Escape($_) })
   if ($absent.Count -gt 0) {
     throw "安装包里缺少预期的文件（7z 列表里找不到）：$($absent -join '、')"
@@ -303,7 +279,7 @@ if (-not (Test-Path $outFile)) { throw "安装包在签名前消失了：$outFil
 #   * FileVersion / ProductVersion are the *strings* from the version resource —
 #     the ones a person reads. They must be the three-part display version.
 #   * FileVersionRaw / ProductVersionRaw are the four-part numeric form Windows
-#     stores alongside them; that is where the pubspec build number belongs.
+#     stores alongside them; that is where the Tauri build number belongs.
 $info = (Get-Item $outFile).VersionInfo
 if ($info.FileVersionRaw -ne $fileVersion) {
   throw ("安装包的数值版本是 $($info.FileVersionRaw)，期望 $fileVersion。" +
@@ -313,7 +289,7 @@ foreach ($field in 'FileVersion', 'ProductVersion') {
   $shown = $info.$field
   if ($shown -ne $displayVersion) {
     throw ("安装包的 $field 显示为 $shown，期望 $displayVersion。" +
-      '带 +build 号的 pubspec 版本不得进入用户可见的版本号。')
+      '带 +build 号的 Tauri 版本不得进入用户可见的版本号。')
   }
 }
 Write-Output "版本属性校验通过：显示 $displayVersion，数值 $fileVersion"

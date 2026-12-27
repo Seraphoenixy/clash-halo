@@ -4,7 +4,7 @@ param(
   # work: with -File, PowerShell binds each following word positionally, and an
   # array parameter without this attribute would reject the second one.
   [Parameter(Mandatory = $false, ValueFromRemainingArguments = $true)]
-  [string[]]$Name = @('clash-halo', 'halo-host', 'sing-box')
+  [string[]]$Name = @('clash-halo', 'halo-host', 'mihomo')
 )
 
 # 显示指定进程的完整性级别。

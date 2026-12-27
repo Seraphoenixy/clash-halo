@@ -12,7 +12,7 @@
 - 优先用精确的 `edit` 工具（要求 `old_string` 在文件中唯一）
 - 必须脚本化时，先 `assert old in s` 再写回，不要盲替换
 - 改动前 `cp file .tmp/file.bak`，验证通过后删除备份
-- 替换后立刻 `dart analyze` 或 `go build`，不要攒到最后
+- 替换后立刻 `npm run build`、`cargo check` 或 `go build`，不要攒到最后
 
 ## 定位要唯一，不要用第一个匹配
 
@@ -32,7 +32,7 @@ assert s.count("    return Tooltip(") == 1
 ## 换行符规范化不算代码修改
 
 批量把 CRLF 转成 LF 是安全的（不改变语义），但会触及大量文件。做完仍应跑一次
-受影响的测试确认——尤其 `.dart` 和 `.go` 文件。
+受影响的测试确认——尤其 `.tsx`、`.rs` 和 `.go` 文件。
 
 ## 不要凭空断言文件内容
 

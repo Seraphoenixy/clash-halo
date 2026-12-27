@@ -376,6 +376,9 @@ func (a *App) SetTun(enabled bool) (any, *contract.ErrorObj) {
 // Failure here must not fail the enable: the tunnel is already up and working,
 // and the caller has asked for TUN, not for proxy bookkeeping.
 func (a *App) tunTakesOverSystemProxy() {
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
+	a.pendingProxy = nil
 	snap := a.Store.Snapshot()
 	endpoint := snap.SystemProxy.Endpoint
 	if endpoint == "" {
@@ -405,12 +408,7 @@ func (a *App) tunTakesOverSystemProxy() {
 	if !changed {
 		return
 	}
-	_, _ = a.Store.Update(func(s *state.Snapshot) {
-		s.SystemProxy.Enabled = false
-		s.SystemProxy.Restorable = false
-		s.SystemProxy.AppliedValue = ""
-		s.SystemProxy.AppliedProxyEnable = 0
-	})
+	_, _ = a.Store.Update(clearProxyOwnership)
 	a.Log.Writef("[host] TUN 已接管流量，清理了仍指向 %s 的系统代理", endpoint)
 }
 
@@ -573,7 +571,7 @@ func (a *App) buildTunConfig(base []byte, opts tunconfig.Options) ([]byte, *cont
 
 // writeTunConfig replaces the runtime document the service reads.
 //
-// The service stages its own protected copy and runs `sing-box check` there, so
+// The service stages its own protected copy and runs `mihomo -t` there, so
 // validating here would run the same ~1 MB check twice and delay the switch by
 // about a second.
 func (a *App) writeTunConfig(runtimeJSON []byte) *contract.ErrorObj {

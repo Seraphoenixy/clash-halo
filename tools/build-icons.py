@@ -17,10 +17,9 @@ Run: py -3 tools/build-icons.py
 
 from __future__ import annotations
 
-import io
 import os
 import re
-import struct
+import tray_icon_gen as tray_gen
 
 from PIL import Image, ImageDraw
 
@@ -31,7 +30,7 @@ SOURCE_SVG = os.path.join(
     "src-tauri", "icons", "clash-verge.icon", "Assets", "ClashVergeCat.svg",
 )
 
-# Clash Halo palette (see apps/flutter/lib/src/theme.dart).
+# Clash Halo palette (see src/style.css).
 PRIMARY = (0x6B, 0x4F, 0xBB)        # HaloColors.primary, brand violet
 
 GRID = 300.0
@@ -181,23 +180,8 @@ def write_ico(path: str, images) -> None:
     this project used to ship; Windows picks the closest match when the sizes are
     all present.
     """
-    images = sorted(images, key=lambda im: im.width)
-    blobs = []
-    for im in images:
-        buf = io.BytesIO()
-        im.save(buf, format="PNG")
-        blobs.append(buf.getvalue())
-
-    header = struct.pack("<HHH", 0, 1, len(images))
-    directory = b""
-    offset = 6 + 16 * len(images)
-    for im, blob in zip(images, blobs):
-        w = 0 if im.width >= 256 else im.width
-        h = 0 if im.height >= 256 else im.height
-        directory += struct.pack("<BBBBHHII", w, h, 0, 0, 1, 32, len(blob), offset)
-        offset += len(blob)
     with open(path, "wb") as fh:
-        fh.write(header + directory + b"".join(blobs))
+        fh.write(tray_gen.ico_bytes(images))
 
 
 def main() -> None:
@@ -208,10 +192,10 @@ def main() -> None:
         )
     paths = load_source_paths()
 
-    win = os.path.join(ROOT, "apps", "flutter", "windows", "runner", "resources")
+    win = os.path.join(ROOT, "src-tauri", "icons")
     sizes = (16, 20, 24, 32, 40, 48, 64, 128, 256)
-    write_ico(os.path.join(win, "app_icon.ico"), [render_paths(s, paths) for s in sizes])
-    print(f"app_icon.ico: {len(sizes)} sizes ({', '.join(map(str, sizes))})")
+    write_ico(os.path.join(win, "icon.ico"), [render_paths(s, paths) for s in sizes])
+    print(f"icon.ico: {len(sizes)} sizes ({', '.join(map(str, sizes))})")
 
     # Tray reference files, one per state. The host carries the same images
     # baked in (trayicon_gen.go); these exist so they can be inspected as files.
@@ -227,33 +211,21 @@ def main() -> None:
 
     for size in (44, 150, 310):
         render_paths(size, paths).save(os.path.join(win, f"halo-logo-{size}.png"))
+    render_paths(310, paths).save(os.path.join(win, "icon.png"))
     print("store logos: 44/150/310")
 
-    android = os.path.join(ROOT, "apps", "flutter", "android", "app", "src", "main", "res")
+    android = os.path.join(ROOT, "src-tauri", "gen", "android", "app", "src", "main", "res")
     for bucket, size in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96),
                          ("xxhdpi", 144), ("xxxhdpi", 192)):
         render_paths(size, paths).save(os.path.join(android, f"mipmap-{bucket}", "ic_launcher.png"))
+        render_paths(size, paths).save(os.path.join(android, f"mipmap-{bucket}", "ic_launcher_round.png"))
     print("android launchers: 5 densities")
 
     # Bake the tray icon into the host binary: the host ships as a single exe and
     # must not depend on an image file being present next to it.
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "tray_icon_gen", os.path.join(ROOT, "tools", "tray_icon_gen.py"))
-    tray_gen = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tray_gen)
     tray_gen.build(render_paths, paths,
                    os.path.join(ROOT, "native", "windows", "cmd", "halo-host",
                                 "trayicon_gen.go"))
-
-    # Flutter-side asset for the sidebar logo.
-    import importlib.util as _ilu
-    _spec = _ilu.spec_from_file_location(
-        "brand_asset_gen", os.path.join(ROOT, "tools", "brand_asset_gen.py"))
-    _gen = _ilu.module_from_spec(_spec)
-    _spec.loader.exec_module(_gen)
-    _gen.write(render_paths, paths,
-               os.path.join(ROOT, "apps", "flutter", "assets", "brand"))
 
     docs = os.path.join(ROOT, "docs", "images")
     os.makedirs(docs, exist_ok=True)

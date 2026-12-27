@@ -2,7 +2,7 @@
 // the IPC contract.
 //
 // The apply pipeline is the most safety-sensitive code in the host:
-//  1. validate the candidate config with `sing-box check` (structural sanity);
+//  1. validate the candidate config with `mihomo -t` (structural sanity);
 //  2. write it to a versioned file and keep the previous one recoverable;
 //  3. start/restart the core with it;
 //  4. health-check the controller endpoint;
@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
@@ -97,7 +96,17 @@ type App struct {
 	Supervisor  *core.Supervisor
 	Log         *logs.Rotating
 	Redactor    *logs.Redactor
-	Proxy       *sysproxy.Manager
+	Proxy       interface {
+		Read() (sysproxy.State, error)
+		Apply(string) (sysproxy.State, sysproxy.State, error)
+		RestoreIfUnchanged(sysproxy.State, sysproxy.State) (bool, error)
+		DisableIfServer(string) (bool, error)
+	}
+	proxyMu      sync.Mutex
+	pendingProxy *state.Snapshot
+	mixedMu      sync.Mutex
+	mixedHash    string
+	mixedPort    int
 	// TUN state. tunMu serialises enable/disable so two concurrent enables
 	// cannot race the same adapter. The LocalSystem service is the only
 	// backend; tunSession says whether this host has an enable in flight or a
@@ -113,12 +122,12 @@ type App struct {
 	// Nil means tunsup.ProcessState; tests replace it because their stub
 	// status names a pid that is not a real process.
 	tunAlive func(int) bool
-	// validateCore runs `sing-box check` on a config. Nil means core.Validate;
+	// validateCore runs `mihomo -t` on a config. Nil means core.Validate;
 	// tests replace it to count how many documents one apply validates.
 	validateCore func(corePath, configPath string) error
 	// startNormalCore launches the ordinary (non-TUN) core. Nil means
 	// Supervisor.Start; tests replace it so restoring the core can be observed
-	// without spawning sing-box — the port-exclusion rule is about whether the
+	// without spawning Mihomo — the port-exclusion rule is about whether the
 	// start is attempted at all.
 	startNormalCore func(configPath string) (int, error)
 	// clearStaleProxy turns off a proxy that still points at our endpoint even
@@ -150,14 +159,12 @@ type App struct {
 	// runTunServiceInstallerFn replaces the elevated installer launch in
 	// tests. Nil means elevate.Start.
 	runTunServiceInstallerFn func(args []string) (int, error)
-	// tunCoreHash caches the local core's digest for the service update check.
-	tunCoreHashOnce sync.Once
-	tunCoreHash     string
 
 	mu sync.Mutex
 	// applyMu serialises config application so two concurrent applies cannot
 	// interleave file writes and core restarts.
-	applyMu sync.Mutex
+	applyMu    sync.Mutex
+	recoveryID uint64 // guarded by applyMu
 
 	// conn owns the Clash API client, its loopback rule and the endpoint
 	// cache. Those used to live here and were read by both the poll and the
@@ -236,10 +243,6 @@ func New(paths Paths, hostVersion string) (*App, error) {
 		sess:        newAppSession(),
 		sessionStop: make(chan struct{}),
 		quitCh:      make(chan struct{}),
-		// A nil map accepts reads but panics on assignment, so the first probe
-		// that passed `sing-box check` killed the host ("assignment to entry in
-		// nil map") instead of caching its verdict. Declaring the field is not
-		// initialization; every UDP / proxy-latency / download probe writes here.
 	}
 	a.Supervisor = core.New(core.Options{
 		CorePath:  paths.Core,
@@ -314,6 +317,7 @@ func New(paths Paths, hostVersion string) (*App, error) {
 	// with the switch permanently disabled, which makes the feature unusable on
 	// exactly the first run where the user wants it.
 	a.refreshSystemProxySupport()
+	a.prepareProxyResume()
 	return a, nil
 }
 
@@ -384,10 +388,6 @@ func (a *App) RequestQuit() {
 	a.quitOnce.Do(func() { close(a.quitCh) })
 }
 
-// ActiveConfig returns the config path the host would run right now, so the
-// tray can start the core without guessing.
-func (a *App) ActiveConfig() string { return a.activeConfigPath() }
-
 // OnClientCount reacts to UI windows connecting or closing.
 //
 // The plan requires subscription refresh and other UI-driven work to stop once
@@ -416,7 +416,7 @@ func (a *App) OnClientCount(count int) {
 //
 // This is the only honest source for 「内核版本」: querying it here means the
 // number belongs to the file that is actually on disk, so an upgraded
-// sing-box.exe shows its new version and a replaced-with-garbage core shows
+// mihomo.exe shows its new version and a replaced-with-garbage core shows
 // unknown instead of a hard-coded constant.
 //
 // An empty version is recorded as empty rather than guessed. The UI renders
@@ -436,22 +436,10 @@ func (a *App) SetCoreVersion(version string) {
 	a.Log.Writef("[host] 内核版本=%s", version)
 }
 
-// onCoreExit runs after an unexpected core exit: it updates state and schedules
-// a bounded restart.
-func (a *App) onCoreExit(restarts int, reason string) {
-	// The Update itself notifies subscribers, which is what tells the UI.
-	_, _ = a.Store.Update(func(s *state.Snapshot) {
-		s.CoreState = state.CoreFailed
-		s.CorePID = 0
-		s.CoreRestarts = restarts
-		s.LastErrorCode = contract.ErrCoreNotRunning
-		s.LastErrorMsg = reason
-	})
-}
-
 // Shutdown stops the core, restores the system proxy if it is still ours, and
 // flushes logs. It is safe to call twice.
 func (a *App) Shutdown() {
+	a.RequestQuit()
 	a.Log.Writef("[host] shutting down")
 	// Stop the traffic clock before the log closes. It may still be inside one
 	// connection-list request, but it never writes to the log on that path.
@@ -473,20 +461,13 @@ func (a *App) Shutdown() {
 	}
 	// TUN first: its elevated core owns routes and an adapter, and it must be
 	// gone before the host claims it stopped the proxy.
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	a.shutdownTun()
 	_ = a.Supervisor.Stop()
 	snap := a.Store.Snapshot()
 	if snap.SystemProxy.Enabled && snap.SystemProxy.Restorable {
-		restored, err := a.Proxy.RestoreIfUnchanged(
-			sysproxy.State{
-				Enable: snap.SystemProxy.AppliedProxyEnable != 0,
-				Server: snap.SystemProxy.AppliedValue,
-			},
-			sysproxy.State{
-				Enable: snap.SystemProxy.PreviousEnable != 0,
-				Server: snap.SystemProxy.PreviousValue,
-			},
-		)
+		restored, err := a.restoreProxy(snap.SystemProxy)
 		if err != nil {
 			a.Log.Writef("[host] 恢复系统代理失败: %v", err)
 		} else if !restored {
@@ -578,7 +559,7 @@ func (a *App) snapshot() state.Snapshot {
 	// The startup entry can change outside the app (Task Manager's startup tab),
 	// so each snapshot read checks the registry before answering.
 	a.RefreshAutoLaunch()
-	snap := a.Store.Snapshot()
+	snap := a.LiveSnapshot()
 	if size := a.Log.TotalSize(); size != snap.LogBytes {
 		snap.LogBytes = size
 	}
@@ -587,14 +568,14 @@ func (a *App) snapshot() state.Snapshot {
 
 func (a *App) hostStatus() any {
 	a.reconcileTun()
-	snap := a.Store.Snapshot()
+	snap := a.LiveSnapshot()
 	return map[string]any{
 		"hostVersion":  a.HostVersion,
 		"coreState":    snap.CoreState,
 		"corePid":      snap.CorePID,
 		"coreRestarts": snap.CoreRestarts,
 		"coreVersion":  snap.CoreVersion,
-		"singboxPath":  snap.SingboxPath,
+		"corePath":     snap.CorePath,
 		"logBytes":     a.Log.TotalSize(),
 		"stateVersion": snap.StateVersion,
 		"tunState":     snap.TunState,
@@ -616,6 +597,10 @@ func (a *App) coreStart() (any, *contract.ErrorObj) {
 }
 
 func (a *App) coreStop() (any, *contract.ErrorObj) {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+	a.tunMu.Lock()
+	defer a.tunMu.Unlock()
 	return a.life.Stop()
 }
 
@@ -644,31 +629,25 @@ func (a *App) RestartCore() *contract.ErrorObj {
 	return errObj
 }
 
-// ResumeCore starts the core when the last session left it running.
-//
-// Every host launch used to begin with the core off, even when a node had been
-// applied and the user had never asked for it to stop: the snapshot's
-// coreState is deliberately reset to "stopped" on load (a dead process must not
-// be reported as live), and nothing recorded the *intent* that survived the
-// reset. The result was a proxy that had to be switched on by hand after every
-// restart, which is not what "the app remembers my setup" means to a user.
-//
-// What this deliberately does *not* do:
-//
-//   - It does not touch the system proxy. Writing a machine-wide setting is a
-//     side effect with a real cost if it goes wrong, and silently re-doing it
-//     at startup — possibly right after a crash that left the registry
-//     half-written — is not a decision to make on the user's behalf. The core
-//     comes back; taking over traffic stays an explicit act.
-//   - It does not start TUN, which needs an elevation prompt that cannot be
-//     answered at boot.
-//   - It does not fight the user: coreWanted is cleared by coreStop, so a core
-//     that was stopped on purpose stays stopped.
-//
-// A failure here is reported through the snapshot and the log rather than
-// returned, because the host must still come up: the UI needs to connect so it
-// can show the error instead of the two processes deadlocking on startup.
-func (a *App) ResumeCore() { a.life.Resume() }
+// ResumeCore starts the saved node. Only a verified upgrade may also
+// resume WinINet, after the new process owns its mixed port.
+func (a *App) ResumeCore() {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+	a.tunMu.Lock()
+	defer a.tunMu.Unlock()
+	select {
+	case <-a.quitCh:
+		return
+	default:
+	}
+	// An early UI request can finish applying a node before the startup timer.
+	s := a.Store.Snapshot()
+	if !a.Supervisor.Running() && s.TunState != state.TunEnabled && s.TunState != state.TunPending && a.recoveryID == 0 {
+		a.life.Resume()
+	}
+	a.resumeUpgradeProxy()
+}
 
 func (a *App) activeConfigPath() string {
 	return a.configs.ActivePath()
@@ -710,10 +689,6 @@ func (a *App) applyConfig(p apply.Params) (any, *contract.ErrorObj) {
 	return a.applier.Apply(p)
 }
 
-func (a *App) writeCandidate(config string, claimedHash string) (string, string, *contract.ErrorObj) {
-	return a.configs.Candidate(config, claimedHash)
-}
-
 // promoteConfig renames the validated candidate into place.
 func (a *App) promoteConfig(candidate string) error {
 	return a.configs.Promote(candidate)
@@ -734,9 +709,13 @@ func (a *App) rollback(path, hash string, version int) error {
 	if err := configstore.CopyFile(path, filepath.Join(a.Paths.Configs, "active.json")); err != nil {
 		return fmt.Errorf("回退写入失败: %w", err)
 	}
-	if _, err := a.Supervisor.Start(filepath.Join(a.Paths.Configs, "active.json")); err != nil {
+	pid, err := a.Supervisor.Start(filepath.Join(a.Paths.Configs, "active.json"))
+	if err != nil {
 		return fmt.Errorf("回退后核心启动失败: %w", err)
 	}
+	_, _ = a.Store.Update(func(s *state.Snapshot) {
+		s.CoreState, s.CorePID = state.CoreRunning, pid
+	})
 	a.configs.SetVersion(hash, version)
 	a.Log.Writef("[host] config rolled back to %s", hash)
 	return nil
@@ -836,7 +815,7 @@ func (a *App) proxySetMode(req *contract.Request) (any, *contract.ErrorObj) {
 // SwitchMode records the routing intent in the snapshot.
 //
 // Note what this deliberately does *not* do: it does not rewrite the running
-// config. The route rules are generated in Dart (packages/config) from the node
+// config. The route rules are generated in Rust (src-tauri/src/config.rs) from the node
 // plus the routing settings, and the host would have to duplicate that
 // generator to rebuild them here. The UI therefore re-applies the config after
 // the mode changes (AppController.setMode); the tray call is the same
@@ -861,7 +840,7 @@ func (a *App) SwitchMode(mode string) *contract.ErrorObj {
 
 // TrayNode is the compact node record the tray menu needs.
 //
-// The host deliberately does not own the node database — Dart does — so the UI
+// The host deliberately does not own the node database — Rust does — so the UI
 // publishes a stripped copy over IPC (tray.publish). Only an id, a display name
 // and the subscription group cross the boundary: no credentials, no addresses,
 // nothing that would make the host's memory a second copy of the user's
@@ -907,7 +886,7 @@ func (a *App) CloseAllConnections() (any, *contract.ErrorObj) {
 // RequestProfileSwitch asks the UI to make profileID the active subscription.
 //
 // Same reasoning as RequestNodeSwitch: choosing a subscription means generating
-// a new config from that subscription's nodes, and the generator is in Dart.
+// a new config from that subscription's nodes, and the generator is in Rust.
 func (a *App) RequestProfileSwitch(profileID string) error {
 	if profileID == "" {
 		return errors.New("缺少订阅 ID")
@@ -959,8 +938,8 @@ func (a *App) trayPublish(req *contract.Request) (any, *contract.ErrorObj) {
 
 // RequestNodeSwitch asks the UI to switch to nodeID.
 //
-// The host cannot do this itself: turning a node into a sing-box document is
-// Dart's job (packages/config), and duplicating the generator in Go would be a
+// The host cannot do this itself: turning a node into a Mihomo document is
+// Rust's job (src-tauri/src/config.rs), and duplicating the generator in Go would be a
 // second source of truth for the most safety-sensitive output in the app. So
 // the tray writes a request the UI consumes on its next start and broadcasts
 // the same payload for a UI that is already running.
@@ -1063,6 +1042,9 @@ func (a *App) SetSystemProxy(enabled bool, endpoint ...string) (any, *contract.E
 		target = endpoint[0]
 	}
 	if !enabled {
+		a.proxyMu.Lock()
+		defer a.proxyMu.Unlock()
+		a.pendingProxy = nil
 		restored, errObj := a.disableSystemProxyLocked()
 		if errObj != nil {
 			return nil, errObj
@@ -1076,7 +1058,11 @@ func (a *App) SetSystemProxy(enabled bool, endpoint ...string) (any, *contract.E
 	// Fall back to the endpoint recorded in the snapshot when the caller did not
 	// supply one (the tray menu), then to the mixed-inbound default.
 	if target == "" {
-		target = a.Store.Snapshot().SystemProxy.Endpoint
+		snap := a.Store.Snapshot()
+		target = snap.SystemProxy.Endpoint
+		if port := a.activeMixedPort(snap.ConfigHash); port > 0 {
+			target = fmt.Sprintf("127.0.0.1:%d", port)
+		}
 	}
 	if target == "" {
 		target = defaultProxyEndpoint
@@ -1092,6 +1078,9 @@ func (a *App) SetSystemProxy(enabled bool, endpoint ...string) (any, *contract.E
 	if errObj != nil {
 		return nil, errObj
 	}
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
+	a.pendingProxy = nil
 	previous, applied, err := a.Proxy.Apply(target)
 	if err != nil {
 		return nil, &contract.ErrorObj{
@@ -1139,6 +1128,20 @@ func (a *App) leaveTunForProxyMode() (bool, *contract.ErrorObj) {
 	return true, nil
 }
 
+func (a *App) restoreProxy(p state.SystemProxy) (bool, error) {
+	return a.Proxy.RestoreIfUnchanged(
+		sysproxy.State{Enable: p.AppliedProxyEnable != 0, Server: p.AppliedValue},
+		sysproxy.State{Enable: p.PreviousEnable != 0, Server: p.PreviousValue},
+	)
+}
+
+func clearProxyOwnership(s *state.Snapshot) {
+	s.SystemProxy.Enabled = false
+	s.SystemProxy.Restorable = false
+	s.SystemProxy.AppliedValue = ""
+	s.SystemProxy.AppliedProxyEnable = 0
+}
+
 // disableSystemProxyLocked clears the Windows proxy setting and the recorded
 // state. "Locked" names the caller's expectation, not a lock this takes: it is
 // the half of SetSystemProxy that TUN also needs, so enabling TUN can drop the
@@ -1151,27 +1154,13 @@ func (a *App) disableSystemProxyLocked() (bool, *contract.ErrorObj) {
 		return a.disableSystemProxy()
 	}
 	snap := a.Store.Snapshot()
-	restored, err := a.Proxy.RestoreIfUnchanged(
-		sysproxy.State{
-			Enable: snap.SystemProxy.AppliedProxyEnable != 0,
-			Server: snap.SystemProxy.AppliedValue,
-		},
-		sysproxy.State{
-			Enable: snap.SystemProxy.PreviousEnable != 0,
-			Server: snap.SystemProxy.PreviousValue,
-		},
-	)
+	restored, err := a.restoreProxy(snap.SystemProxy)
 	if err != nil {
 		return false, &contract.ErrorObj{
 			Code: contract.ErrSystemProxy, Message: "恢复系统代理失败", Detail: err.Error(),
 		}
 	}
-	_, _ = a.Store.Update(func(s *state.Snapshot) {
-		s.SystemProxy.Enabled = false
-		s.SystemProxy.Restorable = false
-		s.SystemProxy.AppliedValue = ""
-		s.SystemProxy.AppliedProxyEnable = 0
-	})
+	_, _ = a.Store.Update(clearProxyOwnership)
 	return restored, nil
 }
 
@@ -1326,7 +1315,11 @@ func (a *App) speedtestStart(req *contract.Request) (any, *contract.ErrorObj) {
 	if e := contract.DecodeParams(req, &p); e != nil {
 		return nil, e
 	}
-	if len(p.Configs) > 0 {
+	if p.Metric == metricReachability {
+		if len(p.Configs) != len(p.Endpoints) || len(p.NodeIDs) != len(p.Endpoints) {
+			return nil, contract.NewError(contract.ErrBadRequest, "连通性测试的节点、端口和配置数量不一致")
+		}
+	} else if len(p.Configs) > 0 {
 		p.Endpoints = make([]string, len(p.Configs))
 	}
 	if len(p.Endpoints) == 0 {
@@ -1421,22 +1414,4 @@ func (a *App) taskCancel(req *contract.Request) (any, *contract.ErrorObj) {
 	// Acknowledge only after the old batch has released its slot.
 	<-done
 	return map[string]any{"taskId": p.TaskID, "canceled": true}, nil
-}
-
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
-
-// jsonMarshal is a thin alias so app.go need not import encoding/json just for
-// one call.
-func jsonMarshal(v any) ([]byte, error) { return marshalJSON(v) }
-
-// SortedIDs is a deterministic helper for stable output in tests.
-func SortedIDs(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

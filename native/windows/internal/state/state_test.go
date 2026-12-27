@@ -7,9 +7,24 @@ import (
 	"testing"
 )
 
+func TestOpenUsesCurrentHostVersionAfterUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.json")
+	if err := os.WriteFile(path, []byte(`{"stateVersion":31,"hostVersion":"0.1.0","activeNodeId":"keep","coreWanted":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, "0.2.0", "mihomo.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := store.Snapshot()
+	if got.HostVersion != "0.2.0" || got.ActiveNodeID != "keep" || !got.CoreWanted {
+		t.Fatalf("hostVersion=%q node=%q wanted=%v", got.HostVersion, got.ActiveNodeID, got.CoreWanted)
+	}
+}
+
 func TestOpenCreatesDefaults(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(filepath.Join(dir, "runtime.json"), "1.0.0", "sing-box.exe")
+	s, err := Open(filepath.Join(dir, "runtime.json"), "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +51,7 @@ func TestOpenCreatesDefaults(t *testing.T) {
 func TestUpdatePersistsAndBumpsVersion(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "runtime.json")
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +72,7 @@ func TestUpdatePersistsAndBumpsVersion(t *testing.T) {
 		t.Fatalf("listener not notified correctly: %+v", seen)
 	}
 	// Reload from disk in a fresh store.
-	s2, err := Open(path, "1.0.0", "sing-box.exe")
+	s2, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +91,7 @@ func TestCorruptSnapshotIsQuarantinedNotFatal(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatalf("corrupt snapshot must not be fatal: %v", err)
 	}
@@ -101,7 +116,7 @@ func TestCorruptSnapshotIsQuarantinedNotFatal(t *testing.T) {
 func TestSystemProxyRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "runtime.json")
-	s, _ := Open(path, "1.0.0", "sing-box.exe")
+	s, _ := Open(path, "1.0.0", "mihomo.exe")
 	_, err := s.Update(func(snap *Snapshot) {
 		snap.SystemProxy = SystemProxy{
 			Supported: true, Enabled: true, Restorable: true,
@@ -112,7 +127,7 @@ func TestSystemProxyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2, _ := Open(path, "1.0.0", "sing-box.exe")
+	s2, _ := Open(path, "1.0.0", "mihomo.exe")
 	got := s2.Snapshot().SystemProxy
 	// Restore metadata must survive, because it is the only record of what
 	// the user had before us.
@@ -123,7 +138,7 @@ func TestSystemProxyRoundTrip(t *testing.T) {
 
 func TestSnapshotJSONFieldNames(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := Open(filepath.Join(dir, "r.json"), "1.0.0", "sing-box.exe")
+	s, _ := Open(filepath.Join(dir, "r.json"), "1.0.0", "mihomo.exe")
 	b, err := json.Marshal(s.Snapshot())
 	if err != nil {
 		t.Fatal(err)
@@ -132,11 +147,11 @@ func TestSnapshotJSONFieldNames(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	// These names are read by Dart; a rename here silently breaks the UI.
+	// These names are read by Rust; a rename here silently breaks the UI.
 	for _, key := range []string{
 		"stateVersion", "coreState", "corePid", "activeNodeId", "activeNodeName",
 		"mode", "configVersion", "configHash", "systemProxy", "tunState",
-		"tunSupported", "autoLaunch", "coreWanted", "hostVersion", "singboxPath",
+		"tunSupported", "autoLaunch", "coreWanted", "hostVersion", "corePath",
 		"logBytes",
 	} {
 		if _, ok := m[key]; !ok {
@@ -147,7 +162,7 @@ func TestSnapshotJSONFieldNames(t *testing.T) {
 
 func TestConcurrentUpdatesRaceFree(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := Open(filepath.Join(dir, "r.json"), "1.0.0", "sing-box.exe")
+	s, _ := Open(filepath.Join(dir, "r.json"), "1.0.0", "mihomo.exe")
 	done := make(chan struct{})
 	for i := 0; i < 8; i++ {
 		go func(i int) {
@@ -173,7 +188,7 @@ func TestConcurrentUpdatesRaceFree(t *testing.T) {
 func TestRestartClearsTunProcessDetails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "runtime.json")
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +202,7 @@ func TestRestartClearsTunProcessDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s2, err := Open(path, "1.0.0", "sing-box.exe")
+	s2, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,13 +229,28 @@ func TestDisabledTunSnapshotDropsStaleMessage(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := s.Snapshot()
 	if got.TunMessage != "" || got.TunPID != 0 || got.TunAdapter != "" || got.TunElevated {
 		t.Fatalf("stale tun details survived: %+v", got)
+	}
+}
+
+func TestRetiredTunStateIsNotPublishedOnRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.json")
+	if err := os.WriteFile(path, []byte(`{"stateVersion":7,"tunState":"unverified","tunMessage":"old","activeNodeId":"saved"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, "test", "mihomo.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := store.Snapshot()
+	if s.TunState != TunDisabled || s.TunMessage != "" || s.ActiveNodeID != "saved" {
+		t.Fatalf("unexpected loaded state: %+v", s)
 	}
 }
 
@@ -232,7 +262,7 @@ func TestDisabledTunSnapshotDropsStaleMessage(t *testing.T) {
 func TestCoreWantedSurvivesRestartWhileStateDoesNot(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "runtime.json")
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +274,7 @@ func TestCoreWantedSurvivesRestartWhileStateDoesNot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s2, err := Open(path, "1.0.0", "sing-box.exe")
+	s2, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,14 +292,14 @@ func TestCoreWantedSurvivesRestartWhileStateDoesNot(t *testing.T) {
 func TestExplicitStopClearsCoreWanted(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "runtime.json")
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Update(func(snap *Snapshot) { snap.CoreWanted = false }); err != nil {
 		t.Fatal(err)
 	}
-	s2, err := Open(path, "1.0.0", "sing-box.exe")
+	s2, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +319,7 @@ func TestLegacySnapshotWithoutCoreWantedInfersIntent(t *testing.T) {
 	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +340,7 @@ func TestLegacyStoppedSnapshotDoesNotWantCore(t *testing.T) {
 	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +361,7 @@ func TestLegacyCleanShutdownWithAppliedConfigStillWantsCore(t *testing.T) {
 	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +380,7 @@ func TestExplicitCoreWantedFalseOverridesAppliedConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte(current), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(path, "1.0.0", "sing-box.exe")
+	s, err := Open(path, "1.0.0", "mihomo.exe")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,8 +20,6 @@ import (
 type Supervisor interface {
 	Start(configPath string) (int, error)
 	Stop() error
-	LastExit() string
-	ResetBackoff()
 }
 
 // Store is the runtime snapshot.
@@ -97,8 +95,13 @@ func (l *Lifecycle) Start() (any, *contract.ErrorObj) {
 // Stop stops the core.
 func (l *Lifecycle) Stop() (any, *contract.ErrorObj) {
 	err := l.supervisor.Stop()
+	// The child can disappear just before the exit callback acquires the
+	// apply lock. Record an explicit stop in that interval too.
 	if errors.Is(err, core.ErrNotRunning) {
-		return nil, contract.NewError(contract.ErrCoreNotRunning, "核心未在运行")
+		s := l.store.Snapshot()
+		if s.CoreState != state.CoreFailed && !(s.CoreState == state.CoreRunning && s.CorePID > 0) {
+			return nil, contract.NewError(contract.ErrCoreNotRunning, "核心未在运行")
+		}
 	}
 	_, _ = l.store.Update(func(s *state.Snapshot) {
 		s.CoreState = state.CoreStopped
@@ -107,6 +110,8 @@ func (l *Lifecycle) Stop() (any, *contract.ErrorObj) {
 		// the restore step would bring the core straight back on next launch
 		// and the stop button would look broken.
 		s.CoreWanted = false
+		s.LastErrorCode = ""
+		s.LastErrorMsg = ""
 	})
 	return map[string]any{"corePid": 0}, nil
 }
@@ -170,12 +175,6 @@ func (l *Lifecycle) Resume() {
 		sn.LastErrorCode = ""
 		sn.LastErrorMsg = ""
 	})
-	l.log.Writef("[host] 已恢复上次的内核 pid=%d config=%s（系统代理保持原样）",
+	l.log.Writef("[host] 已恢复上次的内核 pid=%d config=%s",
 		pid, filepath.Base(configPath))
 }
-
-// LastExit is exposed for callers that need the supervisor's explanation.
-func (l *Lifecycle) LastExit() string { return l.supervisor.LastExit() }
-
-// ResetBackoff clears the supervisor's failure budget.
-func (l *Lifecycle) ResetBackoff() { l.supervisor.ResetBackoff() }

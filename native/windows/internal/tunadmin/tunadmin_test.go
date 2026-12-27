@@ -10,16 +10,16 @@ import (
 )
 
 type fakes struct {
-	active    bool
-	installed bool
-	reachable bool
-	installer []string
+	active      bool
+	installed   bool
+	reachable   bool
+	installer   []string
 	installCode int
-	disabled  int
-	refresh   int
-	cleared   int
-	marked    state.TunState
-	deps      Deps
+	disabled    int
+	refresh     int
+	cleared     int
+	marked      state.TunState
+	deps        Deps
 }
 
 func newFakes(t *testing.T) *fakes {
@@ -27,7 +27,7 @@ func newFakes(t *testing.T) *fakes {
 	dir := t.TempDir()
 	f.deps = Deps{
 		ServicePath: func() string { return dir + "/halo-tun-service.exe" },
-		CorePath:    func() string { return dir + "/sing-box.exe" },
+		CorePath:    func() string { return dir + "/mihomo.exe" },
 		DataDir:     func() string { return dir + "/data" },
 		LogsDir:     func() string { return dir + "/logs" },
 		Log:         &fakeLog{},
@@ -38,7 +38,7 @@ func newFakes(t *testing.T) *fakes {
 		Installed: func() (tunservice.Config, bool) {
 			return tunservice.Config{DataDir: f.deps.DataDir()}, f.installed
 		},
-		MarkTun: func(st state.TunState, _ string, _ int, _ string, _ bool) { f.marked = st },
+		MarkTun:        func(st state.TunState, _ string, _ int, _ string, _ bool) { f.marked = st },
 		RefreshSupport: func() { f.refresh++ },
 		DisableTun: func() *contract.ErrorObj {
 			f.disabled++

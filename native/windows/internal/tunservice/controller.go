@@ -33,7 +33,8 @@ type Controller struct {
 
 	opMu sync.Mutex
 	// core is non-nil only while a core is running. Guarded by opMu.
-	core *tunsup.Runner
+	core   *tunsup.Runner
+	bridge *connectionBridge
 
 	mu      sync.Mutex
 	status  tunsup.Status
@@ -233,6 +234,17 @@ func (c *Controller) startLocked(configPath string, hostPID int, force bool) *Wi
 	c.mu.Unlock()
 	go c.watchHost(hostHandle, hostPID, watchEnd)
 
+	if controller != "" {
+		bridge, err := openConnectionBridge(controller, controllerSecret)
+		if err != nil {
+			c.clearHostLocked()
+			msg := "无法监听连接接口: " + err.Error()
+			c.setStatus(tunsup.StateFailed, 0, "", msg, hostPID)
+			return &WireError{Code: CodeStartFailed, Message: msg}
+		}
+		c.bridge = bridge
+		controller, controllerSecret = bridge.endpoint, bridge.token
+	}
 	firstError := ""
 	startedAt := time.Now()
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -262,11 +274,18 @@ func (c *Controller) startLocked(configPath string, hostPID int, force bool) *Wi
 		// bytes the core will read once, not once per retry.
 		if attempt == 1 {
 			if err := core.Validate(c.cfg.CorePath, stagedPath); err != nil {
-				firstError = coreFailureMessage(err.Error())
+				firstError = "配置未通过 Mihomo 校验: " + err.Error()
 				break
 			}
 		}
-		proc, err := c.launch(stagedPath, name, budget)
+		if c.bridge != nil {
+			staged, err = c.bridge.configure(staged)
+			if err != nil {
+				firstError = err.Error()
+				break
+			}
+		}
+		proc, err := c.launch(staged, name, budget)
 		if err == nil {
 			c.core = proc
 			c.configHash = hash
@@ -293,6 +312,7 @@ func (c *Controller) startLocked(configPath string, hostPID int, force bool) *Wi
 		c.log("adapter %q conflicted, retrying with a fresh name: %s", name, conflict.Error())
 		firstError = err.Error()
 	}
+	c.stopCoreLocked()
 	c.clearHostLocked()
 	c.setStatus(tunsup.StateFailed, 0, "", firstError, hostPID)
 	c.log("tun start failed: %s", firstError)
@@ -319,7 +339,7 @@ func (c *Controller) Stop(message string) *WireError {
 
 // Restart recreates the running core from the same host document.
 //
-// It exists for states sing-box cannot leave on its own. The known one is a
+// It exists for states Mihomo cannot leave on its own. The known one is a
 // Windows resume: the core can come back with no default interface, its own
 // power listener only resets existing connections, and every new dial then
 // fails with "no route to internet" even though the adapter and process are
@@ -390,7 +410,7 @@ func (c *Controller) stopEgressWatchdog() {
 // The failure it repairs is not a crashed core: the process and adapter stay
 // alive, but the core's own dials go back into the tunnel, so every request
 // and every DNS query times out until the core is restarted or the physical
-// interface is reconnected. Nothing in sing-box reports that state, and the
+// interface is reconnected. Nothing in Mihomo reports that state, and the
 // host cannot see it either — the service is the only component that both
 // runs the core and can ask it to fetch something.
 func (c *Controller) watchEgress(end chan struct{}) {
@@ -527,7 +547,7 @@ func sleepUntil(end chan struct{}, d time.Duration) bool {
 // ScheduleResumeRecovery restarts the core after the machine wakes, once the
 // physical network is usable again.
 //
-// The delay is deliberate: starting sing-box before Wi-Fi/Ethernet has
+// The delay is deliberate: starting Mihomo before Wi-Fi/Ethernet has
 // reconnected would reproduce the very state this recovery exists to fix. A
 // second power notification while one recovery is already waiting is ignored.
 func (c *Controller) ScheduleResumeRecovery() {
@@ -629,14 +649,14 @@ func (c *Controller) alreadyRunning(hash string, hostPID int) bool {
 }
 
 // launch starts one core and waits until its adapter exists or it fails.
-func (c *Controller) launch(stagedPath, adapter string, budget time.Duration) (*tunsup.Runner, error) {
+func (c *Controller) launch(staged []byte, adapter string, budget time.Duration) (*tunsup.Runner, error) {
 	logPath := filepath.Join(c.cfg.RunDir, "core.log")
 	p, err := tunsup.StartRunner(tunsup.RunnerOptions{
-		CorePath:   c.cfg.CorePath,
-		ConfigPath: stagedPath,
-		WorkDir:    c.cfg.RunDir,
-		LogPath:    logPath,
-		LogLimit:   coreLogLimit,
+		CorePath: c.cfg.CorePath,
+		Config:   staged,
+		WorkDir:  c.cfg.RunDir,
+		LogPath:  logPath,
+		LogLimit: coreLogLimit,
 	})
 	if err != nil {
 		return nil, err
@@ -670,6 +690,10 @@ func (c *Controller) launch(stagedPath, adapter string, budget time.Duration) (*
 // stopCoreLocked kills the current core if any. Caller holds opMu.
 func (c *Controller) stopCoreLocked() {
 	c.stopEgressWatchdog()
+	if c.bridge != nil {
+		_ = c.bridge.server.Close()
+		c.bridge = nil
+	}
 	if c.core != nil {
 		c.core.Stop(c.grace)
 		c.core = nil

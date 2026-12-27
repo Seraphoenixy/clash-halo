@@ -1,0 +1,6 @@
+[env]
+# The Android CLI can start clang with a reduced environment on Windows.
+TEMP = { value = "target", relative = true }
+TMP = { value = "target", relative = true }
+TMPDIR = { value = "target", relative = true }
+CFLAGS_aarch64_linux_android = { value = "-save-temps=obj", force = true }

@@ -69,7 +69,7 @@ func NewConfig(protectedDir, dataDir, ownerSID, coreSHA256 string) (Config, erro
 		DataDir:      absData,
 		ProtectedDir: absProtected,
 		RunDir:       filepath.Join(absProtected, "run"),
-		CorePath:     filepath.Join(absProtected, "sing-box.exe"),
+		CorePath:     filepath.Join(absProtected, "mihomo.exe"),
 		CoreSHA256:   strings.ToLower(strings.TrimSpace(coreSHA256)),
 		OwnerSID:     strings.TrimSpace(ownerSID),
 		PipeName:     PipeNameFor(absData),

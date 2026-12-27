@@ -1,7 +1,7 @@
 // Command halo-host is the Windows background host for clash-halo.
 //
-// It owns the sing-box core, the tray icon, the system proxy and the named
-// pipe. The Flutter UI is a client that may start and exit freely; the proxy
+// It owns the Mihomo core, the tray icon, the system proxy and the named
+// pipe. The Tauri UI is a client that may start and exit freely; the proxy
 // keeps running because the host is independent of it.
 //
 // Subcommands:
@@ -34,12 +34,13 @@ import (
 	"clash-halo/native/windows/internal/contract"
 	"clash-halo/native/windows/internal/ipc"
 	"clash-halo/native/windows/internal/state"
+	"clash-halo/native/windows/internal/sysproxy"
 	"clash-halo/native/windows/internal/tray"
 )
 
 // hostVersion is stamped at build time via -ldflags; the literal is the
 // fallback used by `go run`.
-var hostVersion = "0.1.0"
+var hostVersion = "0.2.0"
 
 // buildFlavor distinguishes a debug build from a release build in diagnostics.
 var buildFlavor = "dev"
@@ -55,6 +56,7 @@ func main() {
 	silentStart := flag.Bool("silent-start", false,
 		"started by Windows at login: restore the proxy and stay in the tray, "+
 			"do not open a window")
+	upgradeRecord := flag.String("upgrade-record", "", "save a one-use system proxy handoff for the installer")
 	shutdownOnly := flag.Bool("shutdown", false,
 		"stop the host that owns the data directory and exit")
 	flag.Parse()
@@ -68,11 +70,16 @@ func main() {
 	// version by running its own --shutdown, and an upgrade that has already
 	// deleted or replaced the core would otherwise be unable to shut it down.
 	if *shutdownOnly {
+		if *upgradeRecord != "" {
+			if err := captureUpgrade(base, *upgradeRecord); err != nil {
+				fmt.Fprintf(os.Stderr, "未能保存覆盖安装前的代理状态: %v\n", err)
+			}
+		}
 		os.Exit(shutdownRunning(base))
 	}
 	corePath, coreVersion, err := resolveCore()
 	if err != nil {
-		fail("找不到 sing-box 核心", err)
+		fail("找不到 Mihomo 核心", err)
 	}
 	paths := app.DefaultPaths(base, corePath)
 
@@ -158,8 +165,8 @@ func main() {
 
 	// Any core exit pushes a state change; the snapshot listener forwards it
 	// to connected clients so the UI never shows a stale "running".
-	a.Store.Subscribe(func(s state.Snapshot) {
-		server.Broadcast(contract.EventStateChanged, s)
+	a.Store.Subscribe(func(state.Snapshot) {
+		server.Broadcast(contract.EventStateChanged, a.LiveSnapshot())
 	})
 
 	// Bring back the core the last session was using, before any client can ask.
@@ -169,7 +176,7 @@ func main() {
 	// normal "内核启动中" state instead of a connection timeout. Doing it here
 	// rather than inside app.New keeps construction free of process side
 	// effects, which is what lets the tests build an App without spawning
-	// sing-box.
+	// Mihomo.
 	go func() {
 		// One short beat so the tray icon and the pipe exist first: a failing
 		// core must be able to report itself to a UI that can actually connect.
@@ -244,22 +251,42 @@ func main() {
 // menu is built, never cached: a tick mark that says the system proxy is off
 // while traffic is being proxied is worse than no tick mark at all.
 func runTray(a *app.App, shutdown func(), done chan struct{}, base string, paths app.Paths) {
-	// Track the icon from the first snapshot, and keep tracking it while the
-	// window is open. Subscribing before Run means no state transition can slip
-	// between the initial paint and the first change.
-	//
-	// The pre-Run call cannot paint yet (there is no icon), so it only records
-	// the variant; OnReady reports what actually went into the notification area.
-	applyTrayIcon(a.Store.Snapshot())
-	a.Store.Subscribe(func(s state.Snapshot) {
-		if applyTrayIcon(s) {
-			a.Log.Writef("[host] 托盘图标切换为 %s（%s）", trayIconKey(s), trayTooltip(s))
+	// Windows settings and listener readiness can change without a store write.
+	// Serialize icon updates even when several state changes arrive together.
+	changed := make(chan struct{}, 1)
+	a.Store.Subscribe(func(state.Snapshot) {
+		select {
+		case changed <- struct{}{}:
+		default:
 		}
 	})
+	initial := a.LiveSnapshot()
+	applyTrayIcon(initial)
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		last := initial
+		for {
+			select {
+			case <-done:
+				return
+			case <-changed:
+			case <-ticker.C:
+			}
+			s := a.LiveSnapshot()
+			if trayIconKey(s) == trayIconKey(last) && trayTooltip(s) == trayTooltip(last) {
+				continue
+			}
+			last = s
+			if applyTrayIcon(s) {
+				a.Log.Writef("[host] 托盘图标切换为 %s（%s）", trayIconKey(s), trayTooltip(s))
+			}
+		}
+	}()
 
 	err := tray.Run(tray.Options{
-		Icon:    trayIcon(a.Store.Snapshot()),
-		Tooltip: trayTooltip(a.Store.Snapshot()),
+		Icon:    trayIcon(initial),
+		Tooltip: trayTooltip(initial),
 		Menu:    func() []tray.Item { return buildTrayMenu(a) },
 		OnLeftClick: func() {
 			// Left click toggles: bring the window up, or put it away when it is
@@ -282,7 +309,7 @@ func runTray(a *app.App, shutdown func(), done chan struct{}, base string, paths
 					trayEnvironment(), err)
 				return
 			}
-			a.Log.Writef("[host] 托盘图标已应用（%s）", trayIconKey(a.Store.Snapshot()))
+			a.Log.Writef("[host] 托盘图标已应用（%s）", trayIconKey(initial))
 		},
 	})
 	if err != nil {
@@ -328,7 +355,7 @@ func runTray(a *app.App, shutdown func(), done chan struct{}, base string, paths
 // to be read ("停止代理" / "启动代理"): a menu that renames itself is harder to
 // scan than one where the ticks move.
 func buildTrayMenu(a *app.App) []tray.Item {
-	s := a.Store.Snapshot()
+	s := a.LiveSnapshot()
 	cat := a.TrayCatalog()
 	tunOn := s.TunState == state.TunEnabled
 
@@ -432,7 +459,10 @@ func systemProxyMenuItem(s state.Snapshot, tunOn bool) tray.Item {
 		return tray.CheckItem("sysproxy", "系统代理（点击关闭 TUN）", false,
 			!s.SystemProxy.Supported)
 	}
-	return tray.CheckItem("sysproxy", "系统代理", s.SystemProxy.Enabled, !s.SystemProxy.Supported)
+	if s.SystemProxy.Status == "unavailable" {
+		return tray.CheckItem("sysproxy", "系统代理未就绪（点击清除设置）", false, false)
+	}
+	return tray.CheckItem("sysproxy", "系统代理", s.SystemProxy.Enabled, !s.SystemProxy.Supported || s.SystemProxy.Status == "unknown")
 }
 
 // handleTrayCommand runs one menu selection.
@@ -449,7 +479,7 @@ func handleTrayCommand(a *app.App, base string, shutdown func(), id string) {
 		mode := strings.TrimPrefix(id, "mode:")
 		// Record the intent immediately so the menu's tick mark follows the
 		// click, then let the UI rewrite the config's route rules. The host
-		// cannot do that part: the generator lives in Dart.
+		// cannot do that part: the generator lives in Rust.
 		if e := a.SwitchMode(mode); e != nil {
 			a.Log.Writef("[host] 托盘切换模式失败: %s", e.Message)
 			showMainWindow(base)
@@ -466,7 +496,11 @@ func handleTrayCommand(a *app.App, base string, shutdown func(), id string) {
 		}
 
 	case id == "sysproxy":
-		enabled := a.Store.Snapshot().SystemProxy.Enabled
+		p := a.LiveSnapshot().SystemProxy
+		if p.Status == "unknown" {
+			return
+		}
+		enabled := p.Enabled || p.Status == "unavailable"
 		if _, e := a.SetSystemProxy(!enabled); e != nil {
 			a.Log.Writef("[host] 托盘切换系统代理失败: %v", e.Message)
 			showMainWindow(base)
@@ -512,7 +546,7 @@ func handleTrayCommand(a *app.App, base string, shutdown func(), id string) {
 
 	case strings.HasPrefix(id, "profile:"):
 		// Switching a subscription is a config change like switching a node, so
-		// it travels the same route: the generator lives in Dart.
+		// it travels the same route: the generator lives in Rust.
 		if err := a.RequestProfileSwitch(strings.TrimPrefix(id, "profile:")); err != nil {
 			a.Log.Writef("[host] 托盘切换订阅失败: %v", err)
 		}
@@ -575,7 +609,7 @@ func modeText(m state.ProxyMode) string {
 	}
 }
 
-// showMainWindow brings the Flutter window forward, starting it if it is not
+// showMainWindow brings the Tauri window forward, starting it if it is not
 // running.
 //
 // The UI is a separate process that the user may have closed while the proxy
@@ -798,12 +832,7 @@ func clipboardWrite(text string) error {
 	return nil
 }
 
-// mainWindowTitle must match the title the Flutter runner creates.
-//
-// The two live in different toolchains (apps/flutter/windows/runner/main.cpp
-// passes L"Clash Halo" to Create) and nothing else connects them; the tray
-// finding no window would silently start a second instance instead of focusing
-// the running one.
+// The title identifies the Tauri window for tray activation.
 const mainWindowTitle = "Clash Halo"
 
 func findMainWindow() uintptr {
@@ -854,10 +883,7 @@ func exitAfterShutdown(done <-chan struct{}) {
 // "代理运行中", is the kind of inconsistency that makes a user distrust every
 // other status in the app.
 //
-// The icon colour tracks the switches the user threw (system proxy / TUN), so
-// the tooltip does too and reports core health *inside* that answer. A core that
-// failed while the system proxy points at it is the worst state to be in, and
-// "代理异常" has to say so instead of hiding behind the green icon.
+// The system proxy check covers local configuration and listener ownership.
 func trayTooltip(s state.Snapshot) string {
 	node := s.ActiveNodeName
 	named := func(prefix string) string {
@@ -870,14 +896,18 @@ func trayTooltip(s state.Snapshot) string {
 	switch {
 	case s.TunState == state.TunEnabled && s.CoreState == state.CoreFailed:
 		return "TUN 已开但内核异常：" + s.LastErrorMsg
-	case s.TunState == state.TunEnabled:
-		return named("TUN 已接管全部流量")
-	case s.SystemProxy.Enabled && s.CoreState == state.CoreFailed:
-		return "系统代理已开但内核异常：" + s.LastErrorMsg
-	case s.SystemProxy.Enabled:
-		return named("代理运行中")
+	case s.TunState == state.TunEnabled && s.CoreState == state.CoreRunning:
+		return named("TUN 已启用")
 	case s.CoreState == state.CoreFailed:
 		return "内核异常：" + s.LastErrorMsg
+	case s.SystemProxy.Status == "unknown":
+		return "系统代理状态未知"
+	case s.SystemProxy.Status == "external":
+		return "系统代理未由本应用接管"
+	case s.SystemProxy.Status == "unavailable":
+		return "系统代理未就绪，本机代理端口不可用"
+	case s.SystemProxy.Enabled && s.CoreState == state.CoreRunning:
+		return named("系统代理已设置，本机端口已监听")
 	case s.CoreState == state.CoreRunning:
 		// The common case: the UI started the core, the user has not turned on
 		// the system proxy or TUN. Traffic is not being proxied, and the violet
@@ -922,28 +952,28 @@ func resolveDir(override string) (string, error) {
 	return filepath.Join(base, "clash-halo"), nil
 }
 
-// resolveCore locates sing-box.exe next to the host, falling back to a bundled
+// resolveCore locates mihomo.exe next to the host, falling back to a bundled
 // subdirectory. A missing core is fatal: starting without it would let the
 // host claim a proxy is running when nothing is.
-// resolveCore locates the sing-box binary.
+// resolveCore locates the Mihomo binary.
 //
 // The candidate list deliberately never includes the UI executable. An earlier
 // version listed the UI binary first, so in a packaged layout — where the UI,
-// halo-host.exe and sing-box.exe share one directory — the host adopted its own
+// halo-host.exe and mihomo.exe share one directory — the host adopted its own
 // user interface as the proxy core. Every core operation then failed with an
 // error that pointed at the config rather than at the real mistake, and TUN was
 // doubly broken because the elevated TUN service refuses a core not named
-// sing-box.exe.
+// mihomo.exe.
 //
 // The candidate is also probed, so a path that merely exists can no longer
 // masquerade as the core.
-// resolveCore finds a real sing-box and reports both its path and version.
+// resolveCore finds a real Mihomo and reports both its path and version.
 // A version of "" means the binary answered but its output was not parsable;
 // callers must render that as unknown rather than substituting a constant.
 func resolveCore() (string, string, error) {
-	if v := os.Getenv("HALO_SINGBOX"); v != "" {
+	if v := os.Getenv("HALO_MIHOMO"); v != "" {
 		if _, err := os.Stat(v); err != nil {
-			return "", "", fmt.Errorf("HALO_SINGBOX 指向的文件不存在: %s", v)
+			return "", "", fmt.Errorf("HALO_MIHOMO 指向的文件不存在: %s", v)
 		}
 		return assertCore(v)
 	}
@@ -967,14 +997,6 @@ func resolveCore() (string, string, error) {
 		contract.CoreExecutable, strings.Join(tried, "、"))
 }
 
-// assertCore proves that a candidate really is sing-box, and reports the
-// version string it printed.
-//
-// The version is returned rather than discarded because it is the only honest
-// source for what the UI calls 「内核版本」. The about panel used to show a
-// hard-coded `sing-box 1.14.4`, which was a claim about the build that produced
-// the app rather than about the binary actually on disk — and the overview card
-// showed a dash for the same field, so the two disagreed.
 func assertCore(path string) (string, string, error) {
 	if !strings.EqualFold(filepath.Base(path), contract.CoreExecutable) {
 		return "", "", fmt.Errorf("%s 不是 %s：内核文件名必须完全一致",
@@ -984,39 +1006,26 @@ func assertCore(path string) (string, string, error) {
 	// able to hang the host at startup.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "version")
+	cmd := exec.CommandContext(ctx, path, "-v")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", "", fmt.Errorf("%s 不是可用的 sing-box 内核: %w", path, err)
+		return "", "", fmt.Errorf("%s 不是可用的 Mihomo 内核: %w", path, err)
 	}
 	text := string(out)
-	if !strings.Contains(text, "sing-box version") {
-		return "", "", fmt.Errorf("%s 不是 sing-box 内核（其版本输出无法识别）", path)
+	version := parseCoreVersion(text)
+	if version == "" {
+		return "", "", fmt.Errorf("%s 未返回有效的 Mihomo 版本", path)
 	}
-	return path, parseCoreVersion(text), nil
+	return path, version, nil
 }
 
-// parseCoreVersion extracts the version token from `sing-box version` output.
-//
-// The first line is `sing-box version 1.14.4`, optionally followed by build
-// tags in parentheses. Returning just the number keeps the UI free to decide
-// how to label it; an unparsable output yields "" so the caller can say
-// 「版本未知」 instead of inventing one.
 func parseCoreVersion(out string) string {
-	for _, line := range strings.Split(out, "\n") {
-		trimmed := strings.TrimSpace(line)
-		rest, ok := strings.CutPrefix(trimmed, "sing-box version ")
-		if !ok {
-			continue
-		}
-		// Stop at whitespace: build metadata after the number is not part of
-		// the version the user asked about.
-		if fields := strings.Fields(rest); len(fields) > 0 {
-			return fields[0]
-		}
+	fields := strings.Fields(out)
+	if len(fields) < 3 || fields[0] != "Mihomo" || fields[1] != "Meta" {
+		return ""
 	}
-	return ""
+	return strings.TrimPrefix(fields[2], "v")
 }
 
 // shouldOpenUIOnHandOff decides what a losing second instance does.
@@ -1064,16 +1073,7 @@ func acquireSingleInstance(base string) (bool, error) {
 	return true, nil
 }
 
-// launchUI starts the Flutter UI next to the host, ignoring failure because the
-// user may prefer launching it themselves.
-// uiExecutable is the file name of the Flutter UI, which the tray launches.
-//
-// The two names live in different toolchains — this Go constant and the
-// BINARY_NAME variable in apps/flutter/windows/CMakeLists.txt — and nothing else
-// connects them. They had already drifted once: the tray looked for
-// clash-halo.exe while Flutter built halo.exe, so "open the UI" from the tray
-// menu did nothing at all, silently. TestUIBinaryNameMatchesBuild now pins them
-// together.
+// TestUIBinaryNameMatchesBuild checks the Tauri binary name.
 const uiExecutable = "clash-halo.exe"
 
 // uiCandidates lists where the UI may sit relative to the host.
@@ -1145,6 +1145,43 @@ func dialPipe(name string, timeout time.Duration) (net.Conn, error) {
 	return winioDial(name, timeout)
 }
 
+// Query the previous binary through its existing protocol, so upgrades from
+// versions without an installer handoff also work.
+func captureUpgrade(base, path string) error {
+	conn, err := dialPipe(contract.PipeNameFor(base), 2*time.Second)
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	const id = "upgrade-state"
+	if err := json.NewEncoder(conn).Encode(contract.Request{V: contract.ProtocolVersion, ID: id, Action: contract.ActionSnapshotGet}); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(conn)
+	for {
+		var frame struct {
+			ID     string
+			OK     bool
+			Result state.Snapshot
+		}
+		if err := decoder.Decode(&frame); err != nil {
+			return err
+		}
+		if frame.ID != id {
+			continue
+		}
+		if !frame.OK {
+			return fmt.Errorf("旧宿主未返回快照")
+		}
+		current, err := sysproxy.New().Read()
+		if err != nil {
+			return err
+		}
+		return app.SaveUpgradeProxy(path, frame.Result, current)
+	}
+}
+
 // shutdownRunning asks the host that owns base to stop, waits for the process to
 // disappear, and returns a process exit code: 0 when no host is left, 1 when one
 // is still running.
@@ -1190,17 +1227,15 @@ func shutdownRunning(base string) int {
 		_ = conn.Close()
 	}
 
-	// The reply is written before the teardown runs, so it does not mean the
-	// process is gone. Wait for the pipe to stop accepting connections: a host
-	// that closed it has finished, and one that still listens is not ours to
-	// kill.
+	// The pipe closes before Shutdown stops the core and restores WinINet.
+	// The exclusive instance lock is released only on process exit.
 	deadline := time.Now().Add(shutdownExitTimeout)
 	for time.Now().Before(deadline) {
-		if _, err := dialPipe(name, time.Second); err != nil {
+		if released, err := acquireSingleInstance(base); err == nil && released {
 			fmt.Fprintln(os.Stdout, `{"stopped":true}`)
 			return 0
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 	fmt.Fprintf(os.Stderr, "宿主在 %s 内没有退出：%s\n", shutdownExitTimeout, name)
 	return 1

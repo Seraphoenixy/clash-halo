@@ -1,0 +1,140 @@
+{
+  "items": [
+    "Windows 端",
+    "Android 端"
+  ],
+  "documents": [
+    "docs/requirements",
+    "docs/design",
+    "docs/decisions"
+  ],
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "coverage": {
+    "sources": [
+      {
+        "root": "src",
+        "include": [
+          "*.ts",
+          "*.tsx",
+          "*.css",
+          "*.json"
+        ],
+        "exclude": [
+          "*.test.ts"
+        ],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      },
+      {
+        "root": "src-tauri/src",
+        "include": [
+          "*.rs",
+          "*.sql",
+          "*.json"
+        ],
+        "exclude": [
+          "tests.rs"
+        ],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      },
+      {
+        "root": "native",
+        "include": [
+          "*.go",
+          "*.kt",
+          "*.c",
+          "*.kts",
+          "*.ps1",
+          "AndroidManifest.xml",
+          "go.mod"
+        ],
+        "exclude": [
+          "*_test.go"
+        ],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      },
+      {
+        "root": "src-tauri/gen/android/app/src",
+        "include": [
+          "*.kt",
+          "*.java",
+          "AndroidManifest.xml"
+        ],
+        "exclude": [
+          "Ipc.kt",
+          "Logger.kt",
+          "PermissionHelper.kt",
+          "Rust.kt",
+          "RustWebChromeClient.kt",
+          "RustWebView.kt",
+          "RustWebViewClient.kt",
+          "TauriActivity.kt",
+          "WryActivity.kt"
+        ],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      },
+      {
+        "root": "src-tauri/gen/android/buildSrc/src",
+        "include": [
+          "*.kt",
+          "*.java"
+        ],
+        "exclude": [],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      },
+      {
+        "root": "installer",
+        "include": [
+          "*.nsi"
+        ],
+        "exclude": [],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      },
+      {
+        "root": "scripts",
+        "include": [
+          "*.ps1"
+        ],
+        "exclude": [],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      },
+      {
+        "root": "tools",
+        "include": [
+          "*.py"
+        ],
+        "exclude": [
+          "test_*.py"
+        ],
+        "document": "docs/design/01-架构设计/1.3-工程结构与部署.md"
+      }
+    ],
+    "bindings": [
+      {
+        "requirement": "REQ-004",
+        "path": "native/windows/internal/app/upgrade_windows.go",
+        "document": "docs/design/02-详细设计/2.4-代理与内核管理.md"
+      },
+      {
+        "requirement": "REQ-007",
+        "path": "src-tauri/src/cleanup.rs",
+        "document": "docs/design/02-详细设计/2.3-节点管理.md"
+      },
+      {
+        "requirement": "REQ-101",
+        "path": "native/android/vpn/src/main/kotlin/com/clashhalo/vpn/HaloVpnService.kt",
+        "document": "docs/design/02-详细设计/2.11-隧道与VPN.md"
+      },
+      {
+        "requirement": "REQ-008",
+        "path": "src-tauri/src/unlock/checks.rs",
+        "document": "docs/design/02-详细设计/2.7-解锁检测.md"
+      }
+    ],
+    "settings": {
+      "document": "docs/design/03-专项设计/3.3-配置设计.md",
+      "columns": 4
+    }
+  }
+}

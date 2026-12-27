@@ -12,12 +12,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 )
 
-// CoreState is the lifecycle state of the sing-box process.
+// CoreState is the lifecycle state of the Mihomo process.
 type CoreState string
 
 // Lifecycle states.
@@ -42,22 +41,20 @@ const (
 type TunState string
 
 // TUN states.
-//
-// `unverified` is a legacy wire value: an earlier build refused activation and
-// reported it. It is kept so an old snapshot or UI still parses, but nothing
-// writes it any more.
 const (
 	TunDisabled    TunState = "disabled"
 	TunPending     TunState = "pending"
 	TunEnabled     TunState = "enabled"
 	TunFailed      TunState = "failed"
 	TunUnsupported TunState = "unsupported"
-	TunUnverified  TunState = "unverified"
 )
 
 // SystemProxy records exactly what we wrote so restoration only ever happens
 // when the current value still equals our own last write.
 type SystemProxy struct {
+	// Status is computed on the published copy only. The persisted Enabled
+	// flag records ownership for rollback even while the core is down.
+	Status     string `json:"status,omitempty"`
 	Supported  bool   `json:"supported"`
 	Enabled    bool   `json:"enabled"`
 	Restorable bool   `json:"restorable"`
@@ -71,7 +68,7 @@ type SystemProxy struct {
 	PreviousEnable int    `json:"previousEnable"`
 }
 
-// Snapshot mirrors RuntimeSnapshot in Dart. Field names must match exactly.
+// Snapshot mirrors RuntimeSnapshot in Rust. Field names must match exactly.
 type Snapshot struct {
 	StateVersion   int64       `json:"stateVersion"`
 	CoreState      CoreState   `json:"coreState"`
@@ -86,7 +83,7 @@ type Snapshot struct {
 	TunState       TunState    `json:"tunState"`
 	TunSupported   bool        `json:"tunSupported"`
 	TunMessage     string      `json:"tunMessage"`
-	// TunPID is the elevated sing-box process, which is *not* CorePID: the two
+	// TunPID is the elevated Mihomo process, which is *not* CorePID: the two
 	// cores are mutually exclusive and owned by different supervisors.
 	TunPID int `json:"tunPid"`
 	// TunAdapter is the adapter name the service actually created, reported
@@ -109,7 +106,7 @@ type Snapshot struct {
 	CoreWanted       bool   `json:"coreWanted"`
 	HostVersion      string `json:"hostVersion"`
 	CoreVersion      string `json:"coreVersion"`
-	SingboxPath      string `json:"singboxPath"`
+	CorePath         string `json:"corePath"`
 	LastErrorCode    string `json:"lastErrorCode"`
 	LastErrorMsg     string `json:"lastErrorMsg"`
 	LogBytes         int64  `json:"logBytes"`
@@ -132,7 +129,7 @@ type Store struct {
 // A corrupt file is not fatal: the host starts from a safe default snapshot
 // with no claimed system-proxy write, because a false "we changed the proxy"
 // claim would cause us to clobber a user setting we never touched.
-func Open(path string, hostVersion string, singboxPath string) (*Store, error) {
+func Open(path string, hostVersion string, corePath string) (*Store, error) {
 	s := &Store{
 		path: path,
 		snap: Snapshot{
@@ -143,7 +140,7 @@ func Open(path string, hostVersion string, singboxPath string) (*Store, error) {
 			TunSupported: false,
 			TunMessage:   "",
 			HostVersion:  hostVersion,
-			SingboxPath:  singboxPath,
+			CorePath:     corePath,
 			AutoLaunch:   false,
 			UpdatedAtMs:  time.Now().UnixMilli(),
 		},
@@ -155,6 +152,8 @@ func Open(path string, hostVersion string, singboxPath string) (*Store, error) {
 			_ = os.Rename(path, fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixMilli()))
 		}
 	}
+	s.snap.CorePath = corePath
+	s.snap.HostVersion = hostVersion
 	s.snap.StateVersion = s.version
 	return s, nil
 }
@@ -215,7 +214,7 @@ func (s *Store) load() error {
 	// dead process and are cleared with it — a snapshot saying "disabled" while
 	// still carrying a live PID made the UI show a process that no longer
 	// exists.
-	if loaded.TunState == TunEnabled || loaded.TunState == TunPending {
+	if loaded.TunState != TunFailed && loaded.TunState != TunUnsupported {
 		loaded.TunState = TunDisabled
 	}
 	loaded.TunPID = 0
@@ -297,14 +296,4 @@ func writeAtomic(path string, snap Snapshot) error {
 	// opened a window in which a crash left no snapshot at all — losing the
 	// system-proxy bookkeeping that makes recovery possible.
 	return os.Rename(tmp, path)
-}
-
-// SortedKeys is a test helper used by snapshot comparisons.
-func SortedKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

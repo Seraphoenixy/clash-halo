@@ -16,17 +16,9 @@ import (
 //
 // A running TUN always has its own 0.0.0.0/0 route, so checking for "a default
 // route" would always succeed. The point of the probe is the physical side:
-// after a resume it is the only evidence that restarting sing-box can work.
+// after a resume it is the only evidence that restarting Mihomo can work.
 func physicalDefaultRouteExists(tunAdapter string) bool {
-	tunIndex := -1
-	if list, err := net.Interfaces(); err == nil {
-		for _, iface := range list {
-			if strings.EqualFold(iface.Name, strings.TrimSpace(tunAdapter)) {
-				tunIndex = iface.Index
-				break
-			}
-		}
-	}
+	tunIndex := tunnelInterfaceIndex(tunAdapter)
 	for _, family := range []uint16{uint16(windows.AF_INET), uint16(windows.AF_INET6)} {
 		var table *windows.MibIpForwardTable2
 		if err := windows.GetIpForwardTable2(family, &table); err != nil || table == nil {
@@ -45,18 +37,15 @@ func physicalDefaultRouteExists(tunAdapter string) bool {
 // so the rule can be tested without depending on the machine's live routes.
 func hasPhysicalDefaultRoute(rows []windows.MibIpForwardRow2, tunIndex int) bool {
 	for _, row := range rows {
-		if row.DestinationPrefix.PrefixLength != 0 {
-			continue
+		if physicalDefault(row, tunIndex) {
+			return true
 		}
-		if int(row.InterfaceIndex) == tunIndex {
-			continue
-		}
-		if row.Loopback != 0 {
-			continue
-		}
-		return true
 	}
 	return false
+}
+
+func physicalDefault(row windows.MibIpForwardRow2, tunIndex int) bool {
+	return row.DestinationPrefix.PrefixLength == 0 && int(row.InterfaceIndex) != tunIndex && row.Loopback == 0
 }
 
 // physicalEgressReachable reports whether a TCP connection can leave through
@@ -104,25 +93,21 @@ func probePhysicalEgress(v4Addr, v6Addr func() net.IP, dial func(network string,
 	return false
 }
 
-// physicalIPv4 returns the IPv4 address of the adapter that carries the
-// physical default route.
-//
-// It is deliberately route-driven rather than "any adapter that is not the
-// tunnel": a machine with a hotspot, a VPN client or a disconnected-but-up
-// adapter has several candidates, and binding to the wrong one would make a
-// working network look broken.
-func physicalIPv4(tunAdapter string) net.IP {
-	tunIndex := -1
+func tunnelInterfaceIndex(tunAdapter string) int {
 	list, err := net.Interfaces()
 	if err != nil {
-		return nil
+		return -1
 	}
 	for _, iface := range list {
 		if strings.EqualFold(iface.Name, strings.TrimSpace(tunAdapter)) {
-			tunIndex = iface.Index
-			break
+			return iface.Index
 		}
 	}
+	return -1
+}
+
+func physicalAddresses(tunAdapter string, family uint16) []net.Addr {
+	tunIndex := tunnelInterfaceIndex(tunAdapter)
 	// Without the tunnel's index the "not the tunnel" filter cannot exclude
 	// anything, and a wrong pick would describe the tunnel instead of the
 	// network beneath it.
@@ -130,21 +115,18 @@ func physicalIPv4(tunAdapter string) net.IP {
 		return nil
 	}
 	var table *windows.MibIpForwardTable2
-	if err := windows.GetIpForwardTable2(uint16(windows.AF_INET), &table); err != nil || table == nil {
+	if err := windows.GetIpForwardTable2(family, &table); err != nil || table == nil {
 		return nil
 	}
 	bestIndex, bestMetric := -1, ^uint32(0)
 	for _, row := range table.Rows() {
-		if row.DestinationPrefix.PrefixLength != 0 || row.Loopback != 0 {
-			continue
-		}
-		if int(row.InterfaceIndex) == tunIndex {
+		if !physicalDefault(row, tunIndex) {
 			continue
 		}
 		// Windows compares routes by route metric + interface metric, so
 		// ranking rows by row.Metric alone can crown the wrong adapter on a
 		// multi-homed machine whose interface metrics differ.
-		metric := effectiveRouteMetric(uint16(windows.AF_INET), row)
+		metric := effectiveRouteMetric(family, row)
 		if metric >= bestMetric {
 			continue
 		}
@@ -158,10 +140,19 @@ func physicalIPv4(tunAdapter string) net.IP {
 	if err != nil {
 		return nil
 	}
-	addrs, err := iface.Addrs()
-	if err != nil {
-		return nil
-	}
+	addrs, _ := iface.Addrs()
+	return addrs
+}
+
+// physicalIPv4 returns the IPv4 address of the adapter that carries the
+// physical default route.
+//
+// It is deliberately route-driven rather than "any adapter that is not the
+// tunnel": a machine with a hotspot, a VPN client or a disconnected-but-up
+// adapter has several candidates, and binding to the wrong one would make a
+// working network look broken.
+func physicalIPv4(tunAdapter string) net.IP {
+	addrs := physicalAddresses(tunAdapter, windows.AF_INET)
 	for _, addr := range addrs {
 		ipNet, ok := addr.(*net.IPNet)
 		// An APIPA (169.254/16) address proves the adapter has no working
@@ -182,50 +173,7 @@ func physicalIPv4(tunAdapter string) net.IP {
 // target, and returning one would trade a false "unreachable" for a dial that
 // can never succeed.
 func physicalIPv6(tunAdapter string) net.IP {
-	tunIndex := -1
-	list, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	for _, iface := range list {
-		if strings.EqualFold(iface.Name, strings.TrimSpace(tunAdapter)) {
-			tunIndex = iface.Index
-			break
-		}
-	}
-	if tunIndex < 0 {
-		return nil
-	}
-	var table *windows.MibIpForwardTable2
-	if err := windows.GetIpForwardTable2(uint16(windows.AF_INET6), &table); err != nil || table == nil {
-		return nil
-	}
-	bestIndex, bestMetric := -1, ^uint32(0)
-	for _, row := range table.Rows() {
-		if row.DestinationPrefix.PrefixLength != 0 || row.Loopback != 0 {
-			continue
-		}
-		if int(row.InterfaceIndex) == tunIndex {
-			continue
-		}
-		metric := effectiveRouteMetric(uint16(windows.AF_INET6), row)
-		if metric >= bestMetric {
-			continue
-		}
-		bestIndex, bestMetric = int(row.InterfaceIndex), metric
-	}
-	windows.FreeMibTable(unsafe.Pointer(table))
-	if bestIndex < 0 {
-		return nil
-	}
-	iface, err := net.InterfaceByIndex(bestIndex)
-	if err != nil {
-		return nil
-	}
-	addrs, err := iface.Addrs()
-	if err != nil {
-		return nil
-	}
+	addrs := physicalAddresses(tunAdapter, windows.AF_INET6)
 	for _, addr := range addrs {
 		ipNet, ok := addr.(*net.IPNet)
 		if !ok || ipNet.IP.To4() != nil {

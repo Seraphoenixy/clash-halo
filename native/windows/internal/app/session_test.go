@@ -162,3 +162,17 @@ func TestTrafficMonitorResetsWhenCoreChanges(t *testing.T) {
 		t.Fatalf("traffic survived copy change: %+v", got)
 	}
 }
+
+func TestReachabilityReplacesOnlyPortResults(t *testing.T) {
+	s := newAppSession()
+	s.beginSpeed("initial", metricTCP, []string{"a", "b"}, 2)
+	for _, m := range []string{metricTCP, metricUDP, metricProxyLatency, metricDownload} {
+		s.recordSpeed(ProbeResult{NodeID: "a", Metric: m, Ok: true})
+	}
+	s.recordSpeed(ProbeResult{NodeID: "b", Metric: metricUDP, Ok: true})
+	s.finishSpeed("initial")
+	s.beginSpeed("second", metricReachability, []string{"a"}, 1)
+	if len(s.speed.results["a"]) != 2 || !s.speed.results["a"][metricDownload].Ok || !s.speed.results["a"][metricProxyLatency].Ok || !s.speed.results["b"][metricUDP].Ok {
+		t.Fatal("reachability cleared unrelated readings")
+	}
+}

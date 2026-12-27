@@ -64,7 +64,7 @@ func TestTrayIconStaysIdleWhileOnlyTheCoreRuns(t *testing.T) {
 		{
 			name: "core stopped but the proxy switch is somehow still on",
 			snap: state.Snapshot{SystemProxy: state.SystemProxy{Enabled: true}},
-			want: "active",
+			want: "idle",
 		},
 	}
 
@@ -117,16 +117,13 @@ func TestTrayTooltipAgreesWithTheIcon(t *testing.T) {
 			excludes: []string{"已停止"},
 		},
 		{
-			// The worst combination: the switch says traffic is proxied and the
-			// core that should do it is dead. The green icon is honest about the
-			// switch, so the tooltip has to be honest about the core.
 			name: "proxying but the core died",
 			snap: state.Snapshot{
 				CoreState:    state.CoreFailed,
 				LastErrorMsg: "exit status 1",
 				SystemProxy:  state.SystemProxy{Enabled: true},
 			},
-			wantKey:  "active",
+			wantKey:  "idle",
 			contains: "exit status 1",
 		},
 		{

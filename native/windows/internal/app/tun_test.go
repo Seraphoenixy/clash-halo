@@ -644,10 +644,6 @@ func TestTunServiceNotReinstalledWhenCoreMatches(t *testing.T) {
 	}
 }
 
-// A service installed before the runtime files were staged has the right core
-// but no libcronet.dll beside it. Its core hash still matches, so only the
-// runtime version reveals the gap; without this the enable proceeded and the
-// core failed at the first check with "cronet: library not found".
 func TestTunServiceRefreshedWhenCoreRuntimeMissing(t *testing.T) {
 	a := newTunTestApp(t)
 	seedActiveConfig(t, a)
@@ -769,6 +765,7 @@ func TestTunClearsStaleSystemProxy(t *testing.T) {
 // other off, or the UI claims two active traffic paths while one port is bound.
 func TestSystemProxyAndTunAreMutuallyExclusive(t *testing.T) {
 	a := newTunTestApp(t)
+	a.Proxy = &testRegistry{}
 	seedActiveConfig(t, a)
 
 	// Stand-in for the registry write: records that it ran, fails never.

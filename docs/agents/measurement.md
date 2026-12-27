@@ -3,6 +3,12 @@
 延迟、速度、连通性是三种不同的测量。任何把它们合并成"一个数"的做法都会得到
 看起来正常、实际无意义的输出。这是本项目最容易反复犯的错误。
 
+## 连通性测试与无效节点清理
+
+节点页提供一个连通性测试入口。Rust 按传输类型选择方法，Windows 宿主接收同一个 `reachability` 批次，Android 在应用中逐条执行。TCP 和 UDP 分别标记，界面在同一列显示当前传输对应的结果。
+
+清理范围为分组、订阅、协议及搜索共同命中的节点。延迟或连通性有明确失败且所有测量都没有成功，才可列入清理。下载失败、取消、未确认、不适用和测试环境失败不能单独作为清理依据。进行测试时不允许清理。确认后在事务中再次核对，清除宿主测量缓存，保留本次会话最近一批删除记录供撤销。撤销不恢复旧测量数据。
+
 ## 四种指标
 
 | 指标 | 测什么 | 目标 | 预算 |
@@ -13,7 +19,7 @@
 | `download` | 真实字节吞吐 | `speed.cloudflare.com/__down?bytes=5000000` | 25s，上限 10 MiB |
 
 定义在 `native/windows/internal/app/probe.go`，客户端镜像在
-`packages/contracts/lib/src/speed.dart`。
+`src/client.ts`。
 
 ## 测速流量不得经过当前代理
 
@@ -24,7 +30,7 @@
   TCP/UDP 探测也不读系统代理设置。
 - **TUN 模式**：绕过已**默认启用**（评估见
   [`docs/tun-measurement-bypass.md`](../tun-measurement-bypass.md)）。临时内核的
-  出站绑定物理源地址，原始 TCP/UDP 探测同样绑定源地址；DNS 经回环中继转
+  出站使用物理网卡名称，原始 TCP/UDP 探测绑定物理 IPv4 地址；DNS 经回环中继转
   `https://223.5.5.5/dns-query`，从物理路径发出。找不到物理网卡或 DNS 中继失败
   时返回 `probe_isolation`，不会把经 TUN 的结果当成节点结果。注意：结果是节点
   裸路径，不等于开启 TUN 后的实际吞吐。
@@ -32,8 +38,8 @@
   宿主返回 `probe_failed`，不发起测量。测试配置里的出站如果指向当前代理入口，
   同样在启动测试内核之前被拒绝。
 
-验证方式：`internal/app/probe_egress_test.go`（配置改写、代理入口拒绝、UDP 与
-DoH 中继、物理网卡发现）以及 `HALO_PROBE_EGRESS_NET=1
+验证方式：`internal/app/probe_egress_test.go`（配置改写、代理入口拒绝、回环 UDP 与
+DoH 转发、物理网卡发现）以及 `HALO_PROBE_EGRESS_NET=1
 HALO_PROBE_EGRESS_EXCLUDE=clash-halo` 的真实 TUN 测试（延迟、下载、原始 TCP）。
 
 ## 结果必须分开存放
@@ -127,32 +133,21 @@ cd native/windows
 ..\..\.tools\go\bin\go.exe test ./internal/app -run '^$' -bench 'BenchmarkProbeBatch|BenchmarkDownloadSharedLink' -benchtime=2x
 ```
 
-## 解锁检测是第四类测量，同样不能合并
+## 解锁检测
 
-| 项 | 测什么 | 出口 |
-| --- | --- | --- |
-| 解锁 | 某服务在当前出口下是否可用、它认为你在哪个地区 | 运行中内核的 mixed 入站 |
+`src-tauri/src/unlock` 执行 13 项独立检测，`src/UnlockPage.tsx` 显示结果。
+`unlock.start` 接收可选服务 ID，省略时执行全部检测。`unlock.status` 返回按目录顺序排列的卡片和未完成项，`unlock.stop` 取消在途请求。
+同一批次最多并发 4 项，每项上限 25 秒，单次 HTTP 请求上限 20 秒、响应体最多 4 MiB。
 
-13 项服务各自独立：同一节点可以解锁 Netflix 而 ChatGPT 报"地区不支持"；哔哩哔哩
-大陆与港澳台是两道不同的题。这些结论不能折成一个"解锁分"，也不能与延迟/速度同列。
+- 通过运行中内核的回环 mixed 端口发送请求，禁止绕过代理重试。内核未运行时拒绝启动。直连模式下显示本机出口提示。
+- 每项完成时再次核对节点、模式、端口和内核状态。来源变化时停止任务。结束或取消时将结果写入 SQLite 的 `unlock.results`，兼容旧数组和带节点信息的快照。
+- 同一节点单项重测保留其他项目。更换出口后显示旧结果来源，开始新一轮时清除原出口的结论。
+- 依据各服务的可用性标记、地区字段、片库状态和播放接口返回码判定。哔哩哔哩大陆和港澳台使用不同片源。巴哈姆特设备接口失败与播放权限拒绝分别记录。
+- `src/regions.json` 保存地区归一表。常用地区显示两位代码与中文名，不加旗帜。保留复合错误消息。未检测项以中性色显示，不计入汇总。
 
-代码：判定在 `apps/flutter/lib/src/state/unlock_checks.dart`，并发/取消/持久化在
-`unlock_controller.dart`，页面在 `ui/pages/unlock_page.dart`。
+```powershell
+pwsh -NoProfile -File scripts/test.ps1 -Suite rust -Filter unlock::
+pwsh -NoProfile -File scripts/test.ps1 -Suite ui -Target src/unlock.test.ts
+```
 
-三条硬规则：
-
-1. **必须经当前内核的 mixed 入站**（`UnlockController.proxyResolver`）。直连会把
-   本机地区当成节点地区上报——这是唯一一种看起来完全合理的错误答案。
-2. **内核没运行时拒绝执行**，而不是让 13 项全部报失败：后者读起来像"这个节点什么
-   都解锁不了"，而真实原因是没人替它发请求。
-3. **"未检测"是中性灰，不是红**。刚打开页面时的 13 张红卡是在对检查结果下结论，
-   而不是对节点。
-
-复合结论（`Failed (GraphQL: 403)`）原样显示：它本身就是诊断信息，翻译成标签只会
-丢掉唯一有用的细节。
-
-**地区只显示 alpha-2，不要加国旗 emoji。** 参考实现拼的是「旗帜 + 码」，但 Windows
-没有旗帜字形，两个区域指示符会原样渲染成字母，`JP` 到屏幕上变成 `JPJP`，而 alpha-3
-的 `KOR` 又没有旗帜，于是同一页出现 `JPJP / KRKR / KOR` 三种样子。`unlockRegionLabel`
-因此只做 alpha-3 → alpha-2 的归一（对照表由 .NET `RegionInfo` 生成，不是手写），
-不拼旗帜。
+真实站点检查使用显式环境变量 `HALO_UNLOCK_PROXY_PORT`，运行 `cargo test --manifest-path src-tauri/Cargo.toml --lib unlock::tests::live_unlock -- --ignored --nocapture`。该测试不写入用户结果。

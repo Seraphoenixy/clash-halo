@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// testCorePath returns the real sing-box binary used by integration tests.
+// testCorePath returns the real Mihomo binary used by integration tests.
 //
 // These tests deliberately exercise the real core instead of a fake: the
 // config-apply pipeline's whole purpose is to reject what the real binary
@@ -14,11 +14,11 @@ import (
 func testCorePath(t testing.TB) string {
 	t.Helper()
 	for _, candidate := range []string{
-		os.Getenv("HALO_SINGBOX"),
-		"../../../.tmp/singbox/sing-box.exe",
-		"../../../.tmp/sing-box.exe",
-		"../../../../prototype/bin/sing-box.exe",
-		"../../../prototype/bin/sing-box.exe",
+		os.Getenv("HALO_MIHOMO"),
+		"../../../.tmp/mihomo/mihomo.exe",
+		"../../../.tmp/mihomo.exe",
+		"../../../../prototype/bin/mihomo.exe",
+		"../../../prototype/bin/mihomo.exe",
 	} {
 		if candidate == "" {
 			continue
@@ -31,7 +31,7 @@ func testCorePath(t testing.TB) string {
 			return abs
 		}
 	}
-	t.Skip("sing-box binary not found; set HALO_SINGBOX to run integration tests")
+	t.Skip("Mihomo binary not found; set HALO_MIHOMO to run integration tests")
 	return ""
 }
 

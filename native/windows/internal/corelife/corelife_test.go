@@ -15,8 +15,6 @@ type fakeSupervisor struct {
 	stopErr    error
 	starts     int
 	stops      int
-	lastExit   string
-	backoff    int
 	lastConfig string
 }
 
@@ -30,10 +28,6 @@ func (f *fakeSupervisor) Stop() error {
 	f.stops++
 	return f.stopErr
 }
-
-func (f *fakeSupervisor) LastExit() string { return f.lastExit }
-
-func (f *fakeSupervisor) ResetBackoff() { f.backoff++ }
 
 type fakeStore struct {
 	snap    state.Snapshot
@@ -141,6 +135,14 @@ func TestStopWhenNotRunningIsReported(t *testing.T) {
 	_, errObj := life.Stop()
 	if errObj == nil || errObj.Code != contract.ErrCoreNotRunning {
 		t.Fatalf("got %v", errObj)
+	}
+}
+
+func TestStopBeforeExitCallbackClearsIntent(t *testing.T) {
+	store := &fakeStore{snap: state.Snapshot{CoreState: state.CoreRunning, CorePID: 123, CoreWanted: true}}
+	life := newLife(&fakeSupervisor{stopErr: core.ErrNotRunning}, store, fakeConfigs{}, false)
+	if _, e := life.Stop(); e != nil || store.snap.CoreWanted || store.snap.CoreState != state.CoreStopped {
+		t.Fatalf("stop when the child has just exited: %v %+v", e, store.snap)
 	}
 }
 

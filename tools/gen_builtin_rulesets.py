@@ -1,8 +1,8 @@
 """Generate the built-in rule-set catalogue from Clash Verge Rev's live profile.
 
 Reads `clash-verge.yaml` from %APPDATA%, converts each `rule-providers` entry to
-the sing-box `inline` rule_set shape, adds the curated `geosite-cn` suffixes from
-`data/cn_services.txt`, and writes one Dart file with the payloads plus a small
+the Halo `inline` rule_set shape, adds the curated `geosite-cn` suffixes from
+`data/cn_services.txt`, and writes one JSON file with the payloads plus a small
 metadata table (tag, Chinese label, entry count, category).
 
 Dev-time tool, run from the repo root:
@@ -21,15 +21,14 @@ SRC = os.path.join(
     'io.github.clash-verge-rev.clash-verge-rev',
     'clash-verge.yaml',
 )
-OUT = 'packages/config/lib/src/builtin_rulesets.dart'
+OUT = 'src-tauri/src/rules.json'
 # Supplemental set that the reference client does not ship. It is generated
-# together with the rest so the Dart side stays a single immutable catalogue.
+# together with the rest so the Rust side stays a single immutable catalogue.
 CN_SERVICES = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), 'data', 'cn_services.txt'
 )
 
-# Chinese labels for the tags Verge ships. Anything unknown keeps its tag, which
-# is honest rather than a guessed translation.
+# 未配置中文名称的规则集使用原标签。
 LABELS = {
     'geosite-cn': '中国大陆服务',
     'geosite-youtube': 'YouTube',
@@ -52,16 +51,8 @@ LABELS = {
     'geoip-telegram': 'Telegram IP',
 }
 
-# Order matters: it is the match order in the generated document, and Verge's
-# order is the one with the observed behaviour. geosite-geolocation must come
-# before geoip-cn, or Chinese CDN domains would be captured by the IP rule.
-#
-# geosite-cn is first on purpose. A domain hit is authoritative and skips the
-# resolve round trip that the geoip rules need; it also keeps apple.com.cn,
-# icloud.cn and bilibili.com on the direct path instead of being swallowed by
-# the Apple or Bilibili proxy sets. geoip-cn still covers the long tail:
-# `_routeRules` emits `resolve` before it, so Fake-IP does not hide the real
-# address.
+# Rust 按此顺序生成默认分流规则。geosite-cn 优先匹配国内服务，
+# 其余域名规则排在 IP 规则之前，Mihomo 匹配 IP 规则时按需解析域名。
 ORDER = [
     'geosite-cn',
     'geosite-youtube',
@@ -139,11 +130,10 @@ def load_cn_services():
 
 
 def to_rules(items, behavior):
-    """Clash provider items -> sing-box rule payloads.
+    """将 Clash 规则集条目转换为 Halo 内联规则。
 
-    `domain` behaviour is a mix of bare hosts and `+.suffix` wildcards; sing-box
-    distinguishes `domain` (exact) from `domain_suffix` (suffix), so the list is
-    split instead of being approximated with one kind.
+    精确域名写入 domain，后缀写入 domain_suffix。
+    native/mihomo/routing.go 将后缀转换为 Mihomo 的 +.suffix 格式。
     """
     if behavior == 'ipcidr':
         return [{'ip_cidr': items}]
@@ -196,111 +186,9 @@ def main():
 
     total = sum(e['count'] for e in entries)
 
-    body = io.StringIO()
-    body.write('''/// Built-in rule sets, generated from Clash Verge Rev's live profile.
-///
-/// **Generated file — do not edit by hand.** Regenerate with
-/// `python tools/gen_builtin_rulesets.py`, which reads the reference client's
-/// `clash-verge.yaml` and rewrites this file.
-///
-/// Why these live in code rather than being downloaded: the app has no
-/// rule-provider fetcher, and adding one would make routing depend on a network
-/// call at apply time — a failure mode where the proxy rules silently fall back
-/// to "everything through the proxy" is worse than shipping a fixed snapshot.
-/// The cost is size: the payloads total roughly 650 KB of JSON, which is why
-/// they are stored as compact string literals and decoded once, not as nested
-/// Dart maps that the compiler would have to emit as thousands of instructions.
-library;
-
-import 'dart:convert';
-
-/// One built-in rule set: identity, display metadata and the sing-box payloads.
-class BuiltinRuleSet {
-  const BuiltinRuleSet({
-    required this.tag,
-    required this.label,
-    required this.kind,
-    required this.entryCount,
-    required this.payloadJson,
-  });
-
-  /// Stable id, also the `tag` written into `route.rule_set`.
-  final String tag;
-
-  /// Chinese label the rules page shows.
-  final String label;
-
-  /// `domain` or `ip`, so the UI can say what an entry matches.
-  final String kind;
-
-  /// How many individual entries the set carries, for the UI's summary.
-  final int entryCount;
-
-  /// The `rules` array of the sing-box `inline` rule_set, as compact JSON.
-  ///
-  /// A string rather than a `List<Map>` because a 22k-entry list built as Dart
-  /// literals is ~10x the source size and slows every start-up; the generator
-  /// only needs to splice it into the document once.
-  final String payloadJson;
-}
-
-/// Every built-in rule set, in match order.
-const List<BuiltinRuleSet> builtinRuleSets = [
-''')
-
-    for e in entries:
-        payload = json.dumps(e['rules'], separators=(',', ':'), ensure_ascii=False)
-        # Escape for a Dart raw-ish single-quoted string: the payload contains
-        # no apostrophes (domain names never do) but may contain $, which would
-        # start an interpolation if the string were not raw.
-        assert "'''" not in payload
-        assert '$' not in payload, 'payload contains $'
-        assert "'" not in payload, 'payload contains a single quote'
-        body.write("  BuiltinRuleSet(\n")
-        body.write(f"    tag: '{e['tag']}',\n")
-        body.write(f"    label: '{e['label']}',\n")
-        body.write(f"    kind: '{e['kind']}',\n")
-        body.write(f"    entryCount: {e['count']},\n")
-        body.write("    payloadJson:\n")
-        body.write(f"        r'''{payload}''',\n")
-        body.write('  ),\n')
-
-    body.write('''];
-
-/// Decodes one set's payload for the generator.
-///
-/// Cached per tag: the generator asks once per apply, but a user who toggles a
-/// few rules re-applies repeatedly, and re-parsing 369 KB of JSON for the
-/// geolocation set on every keystroke-driven rebuild was measurable. The cache
-/// is process-wide and the payloads are immutable, so there is nothing to
-/// invalidate.
-final Map<String, List<Map<String, Object?>>> _payloadCache = {};
-
-List<Map<String, Object?>> decodeRuleSetPayload(BuiltinRuleSet set) {
-  final cached = _payloadCache[set.tag];
-  if (cached != null) return cached;
-  final decoded = jsonDecode(set.payloadJson);
-  final rules = <Map<String, Object?>>[
-    for (final entry in decoded as List)
-      (entry as Map).cast<String, Object?>(),
-  ];
-  return _payloadCache[set.tag] = rules;
-}
-
-/// Total entries across every built-in set.
-int get builtinRuleSetEntryTotal =>
-    builtinRuleSets.fold(0, (sum, set) => sum + set.entryCount);
-
-/// Looks a set up by tag.
-BuiltinRuleSet? builtinRuleSetByTag(String tag) {
-  for (final set in builtinRuleSets) {
-    if (set.tag == tag) return set;
-  }
-  return null;
-}
-''')
-
-    io.open(OUT, 'w', encoding='utf-8', newline='\n').write(body.getvalue())
+    with io.open(OUT,'w',encoding='utf-8',newline='\n') as f:
+        json.dump(entries,f,ensure_ascii=False,separators=(',',':'))
+        f.write('\n')
     size = os.path.getsize(OUT)
     print(f'wrote {OUT}: {len(entries)} rule sets, {total} entries, {size/1024:.0f} KB')
 

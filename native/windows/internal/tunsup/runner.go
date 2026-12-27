@@ -1,20 +1,21 @@
 package tunsup
 
 import (
+	"clash-halo/native/windows/internal/core"
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"sync"
 	"syscall"
 	"time"
 )
 
-// RunnerOptions describe one sing-box child process.
+// RunnerOptions describe one Mihomo child process.
 type RunnerOptions struct {
-	CorePath   string
-	ConfigPath string
-	WorkDir    string
-	LogPath    string
+	CorePath string
+	Config   []byte
+	WorkDir  string
+	LogPath  string
 	// LogLimit bounds the log before this run truncates it; zero uses
 	// maxCoreLogBytes.
 	LogLimit int64
@@ -22,7 +23,7 @@ type RunnerOptions struct {
 
 // Runner owns one core process and its job object.
 //
-// It is the single implementation of "start sing-box, keep it in a job, stop it
+// It is the single implementation of "start Mihomo, keep it in a job, stop it
 // with CTRL_BREAK": the LocalSystem service uses it for every enabled tunnel.
 type Runner struct {
 	pid      int
@@ -30,7 +31,6 @@ type Runner struct {
 	logFile  *os.File
 	logStart int64
 	exited   chan struct{}
-	exitErr  error
 	stopOnce sync.Once
 }
 
@@ -55,11 +55,15 @@ func StartRunner(o RunnerOptions) (*Runner, error) {
 		_ = logFile.Close()
 		return nil, fmt.Errorf("无法创建作业对象: %w", err)
 	}
-	cmd := exec.Command(o.CorePath, "run", "-c", o.ConfigPath, "--disable-color")
-	cmd.Dir = o.WorkDir
+	cmd, err := core.Command(context.Background(), o.CorePath, o.WorkDir, o.Config, false)
+	if err != nil {
+		_ = job.Close()
+		_ = logFile.Close()
+		return nil, err
+	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	// CTRL_BREAK reaches the core's process group, which lets sing-box remove
+	// CTRL_BREAK reaches the core's process group, which lets Mihomo remove
 	// the routes and adapter it created instead of leaving them behind.
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
@@ -78,7 +82,7 @@ func StartRunner(o RunnerOptions) (*Runner, error) {
 		exited:   make(chan struct{}),
 	}
 	// Assign after Start: exec.Cmd cannot create a suspended process. The
-	// window is benign because sing-box spawns no children and a core that
+	// window is benign because Mihomo spawns no children and a core that
 	// dies this early is reported as failed anyway.
 	if err := job.AssignByPID(uint32(r.pid)); err != nil {
 		_ = cmd.Process.Kill()
@@ -88,7 +92,7 @@ func StartRunner(o RunnerOptions) (*Runner, error) {
 		return nil, fmt.Errorf("无法把内核放入作业对象: %w", err)
 	}
 	go func() {
-		r.exitErr = cmd.Wait()
+		_ = cmd.Wait()
 		close(r.exited)
 	}()
 	return r, nil
@@ -97,17 +101,8 @@ func StartRunner(o RunnerOptions) (*Runner, error) {
 // PID is the core process id.
 func (r *Runner) PID() int { return r.pid }
 
-// LogFile is the open core log. Readiness checks read new bytes from it.
-func (r *Runner) LogFile() *os.File { return r.logFile }
-
 // LogStart is the log position before this run wrote anything.
 func (r *Runner) LogStart() int64 { return r.logStart }
-
-// Exited is closed when the process has exited.
-func (r *Runner) Exited() <-chan struct{} { return r.exited }
-
-// ExitErr is the wait error, valid after Exited is closed.
-func (r *Runner) ExitErr() error { return r.exitErr }
 
 // Alive reports whether the process has not exited yet.
 func (r *Runner) Alive() bool {

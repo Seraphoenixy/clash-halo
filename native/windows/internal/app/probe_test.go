@@ -163,12 +163,8 @@ func TestDownloadProbeDefaultsToSerial(t *testing.T) {
 
 func TestProbeConfigReportsCoreExitBeforeReadinessTimeout(t *testing.T) {
 	a := newTestApp(t)
-	// The core accepts this document in check mode, then rejects the empty
-	// direct detour while starting its DNS transport.
-	const config = `{
-		"outbounds":[{"type":"direct","tag":"direct"}],
-		"dns":{"servers":[{"type":"udp","tag":"local","server":"127.0.0.1","detour":"direct"}]}
-	}`
+	// Mihomo rejects an unknown Shadowsocks cipher before opening the listener.
+	const config = `{"outbounds":[{"type":"shadowsocks","tag":"proxy","method":"unknown-cipher","password":"pw","server":"127.0.0.1","server_port":1}]}`
 	start := time.Now()
 	result := a.probeConfig(config, defaultProbeURL, 8*time.Second, probeBodyLimit, metricProxyLatency, make(chan struct{}), nil)
 	if !strings.Contains(result.ErrorMsg, "测试内核在端口就绪前退出") {
@@ -201,7 +197,7 @@ func TestProbeUDPCancelReleasesWaitingSocket(t *testing.T) {
 	cancel := make(chan struct{})
 	done := make(chan ProbeResult, 1)
 	go func() {
-		done <- probeUDP(listener.LocalAddr().String(), 8*time.Second, cancel, nil)
+		done <- probePort(metricUDP, listener.LocalAddr().String(), 8*time.Second, cancel, nil)
 	}()
 	_, _, err = listener.ReadFrom(make([]byte, 128))
 	close(cancel)
@@ -254,5 +250,23 @@ func TestProbeProgressCountsCompletionsInOrder(t *testing.T) {
 	}
 	if len(counts) != 2 || counts[0] != 1 || counts[1] != 2 {
 		t.Fatalf("completion counts = %v, want [1 2]", counts)
+	}
+}
+
+func TestReachabilityBatchUsesNodeTransport(t *testing.T) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	a := &App{}
+	p := speedParams{Metric: "reachability", NodeIDs: []string{"h2", "h3"}, Endpoints: []string{l.Addr().String(), l.Addr().String()}, Configs: []string{"", "invalid UDP document"}, TimeoutMs: 500}
+	results := a.runProbes(p, make(chan struct{}))
+	if !results[0].Ok || results[0].Metric != "tcp" || results[1].Ok || results[1].Metric != "udp" {
+		t.Fatalf("mixed batch = %+v", results)
+	}
+	failed := fillProbeFailure(p, p.Metric, "probe_isolation", "setup")
+	if failed[0].Metric != "tcp" || failed[1].Metric != "udp" {
+		t.Fatal("setup failure lost transport")
 	}
 }

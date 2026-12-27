@@ -3,7 +3,7 @@ package tunservice
 import (
 	"os"
 	"path/filepath"
-	"strings"
+
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -20,16 +20,10 @@ func TestPrepareFilesStagesBothExecutables(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	coreBody := []byte("fake sing-box binary for the installer test")
-	if err := os.WriteFile(filepath.Join(appDir, "sing-box.exe"), coreBody, 0o600); err != nil {
+	coreBody := []byte("fake Mihomo binary for the installer test")
+	if err := os.WriteFile(filepath.Join(appDir, "mihomo.exe"), coreBody, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The approved core is not self-contained; staging it without its runtime
-	// is covered by TestPrepareFilesRejectsMissingCoreRuntime.
-	if err := os.WriteFile(filepath.Join(appDir, cronetDLLName), []byte("fake libcronet"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	cfg, err := prepareFiles(InstallOptions{
 		AppDir:       appDir,
 		DataDir:      dataDir,
@@ -79,77 +73,6 @@ func TestPrepareFilesRejectsMissingCore(t *testing.T) {
 	}, t.Logf)
 	if err == nil {
 		t.Fatal("a missing core must fail the install")
-	}
-}
-
-// The approved core is not self-contained: the Naive outbound loads
-// libcronet.dll from the directory the executable lives in. Installing only
-// sing-box.exe made every TUN enable that used a Naive node fail with
-// "cronet: library not found" — the exact string users reported — because the
-// protected copy had no DLL beside it.
-func TestPrepareFilesStagesTheCoreRuntime(t *testing.T) {
-	root := t.TempDir()
-	appDir := filepath.Join(root, "app")
-	protected := filepath.Join(root, "protected")
-	dataDir := filepath.Join(root, "data")
-	for _, dir := range []string{appDir, dataDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(appDir, "sing-box.exe"), []byte("core"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dllBody := []byte("fake libcronet")
-	if err := os.WriteFile(filepath.Join(appDir, cronetDLLName), dllBody, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := prepareFiles(InstallOptions{
-		AppDir:       appDir,
-		DataDir:      dataDir,
-		ProtectedDir: protected,
-		skipACLCheck: true,
-	}, t.Logf); err != nil {
-		t.Fatalf("prepareFiles: %v", err)
-	}
-
-	staged, err := os.ReadFile(filepath.Join(protected, cronetDLLName))
-	if err != nil {
-		t.Fatalf("runtime component not staged: %v", err)
-	}
-	if string(staged) != string(dllBody) {
-		t.Fatalf("staged = %q, want %q", staged, dllBody)
-	}
-}
-
-// A build that ships the core without its runtime must fail the install, not
-// succeed and fail later at the first check with a message about a file the user
-// never had a chance to install.
-func TestPrepareFilesRejectsMissingCoreRuntime(t *testing.T) {
-	root := t.TempDir()
-	appDir := filepath.Join(root, "app")
-	dataDir := filepath.Join(root, "data")
-	for _, dir := range []string{appDir, dataDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(appDir, "sing-box.exe"), []byte("core"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := prepareFiles(InstallOptions{
-		AppDir:       appDir,
-		DataDir:      dataDir,
-		ProtectedDir: filepath.Join(root, "protected"),
-		skipACLCheck: true,
-	}, t.Logf)
-	if err == nil {
-		t.Fatal("a missing core runtime must fail the install")
-	}
-	if !strings.Contains(err.Error(), cronetDLLName) {
-		t.Fatalf("error does not name the missing file: %v", err)
 	}
 }
 

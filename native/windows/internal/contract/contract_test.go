@@ -134,8 +134,8 @@ func TestErrorObjFormatting(t *testing.T) {
 	}
 }
 
-func TestResponseShapeMatchesDart(t *testing.T) {
-	// The Dart side reads exactly v, id, ok, result, error, stateVersion.
+func TestResponseShapeMatchesRust(t *testing.T) {
+	// The Rust side reads exactly v, id, ok, result, error, stateVersion.
 	b, _ := Encode(OK("x", map[string]any{"a": 1}, 7))
 	var m map[string]any
 	_ = json.Unmarshal(b, &m)

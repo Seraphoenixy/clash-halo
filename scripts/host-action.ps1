@@ -12,23 +12,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-function Get-PipeName([string]$Base) {
-    $s = ($Base -replace '\\', '/') -replace '/+', '/'
-    $s = $s.ToLowerInvariant().TrimEnd('/')
-    if ([string]::IsNullOrEmpty($s)) { return 'clash-halo-host-v1' }
-    $h = [System.Numerics.BigInteger]14695981039346656037
-    $prime = [System.Numerics.BigInteger]1099511628211
-    $mask = [System.Numerics.BigInteger]::Pow(2, 64) - 1
-    foreach ($b in [System.Text.Encoding]::UTF8.GetBytes($s)) {
-        $h = $h -bxor [System.Numerics.BigInteger]$b
-        $h = ($h * $prime) -band $mask
-    }
-    $hex = $h.ToString('x').TrimStart('0')
-    if ([string]::IsNullOrEmpty($hex)) { $hex = '0' }
-    return 'clash-halo-host-v1-' + $hex
-}
+. (Join-Path $PSScriptRoot 'pipe-name.ps1')
 
-$pipeName = Get-PipeName $DataDir
+$pipeName = Get-HaloPipeName $DataDir
 $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut)
 $pipe.Connect(3000)
 $writer = New-Object System.IO.StreamWriter($pipe)

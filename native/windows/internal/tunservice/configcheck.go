@@ -62,7 +62,7 @@ func safeJoin(root, candidate string) (string, error) {
 // anything that escapes it.
 //
 // Relative paths are resolved against root rather than the process working
-// directory, because root is where the core actually starts: sing-box
+// directory, because root is where the core actually starts: Mihomo
 // interprets a relative log.output the same way.
 func resolveUnderRoot(root, candidate string) (string, error) {
 	if strings.TrimSpace(candidate) == "" {
@@ -121,6 +121,7 @@ func validateAdapterName(name string) error {
 
 // tunProbe extracts only the fields the elevated path cares about.
 type tunProbe struct {
+	Route    struct{ Final string }
 	Inbounds []struct {
 		Type          string `json:"type"`
 		Tag           string `json:"tag"`
@@ -174,6 +175,9 @@ func proxyOutboundTag(raw []byte) string {
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return ""
 	}
+	if probe.Route.Final == "direct" {
+		return ""
+	}
 	for _, outbound := range probe.Outbounds {
 		switch outbound.Type {
 		case "block", "direct", "dns", "selector", "urltest":
@@ -192,7 +196,7 @@ func proxyOutboundTag(raw []byte) string {
 // Three checks matter beyond "is this JSON": exactly one tun inbound (so the
 // elevated process does one predictable thing), a log.output that cannot be
 // aimed at an arbitrary file, and a controller that stays on loopback. The last
-// two are the only primitives in a sing-box config that a caller could
+// two are the only primitives in a Mihomo config that a caller could
 // otherwise abuse once the process runs as LocalSystem.
 func CheckConfigForTun(dataDir string, raw []byte) (string, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {

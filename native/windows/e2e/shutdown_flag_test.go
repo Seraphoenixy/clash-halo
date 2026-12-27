@@ -29,7 +29,7 @@ import (
 func stageRunningHost(t *testing.T) (hostExe, dataDir string, corePid int) {
 	t.Helper()
 	stage := t.TempDir()
-	core := singboxPath(t)
+	core := corePath(t)
 	coreBytes, err := os.ReadFile(core)
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestShutdownFlagStopsTheHost(t *testing.T) {
 // it unconditionally, including on a machine where the app was never started.
 func TestShutdownFlagWithoutHostSucceeds(t *testing.T) {
 	stage := t.TempDir()
-	core := singboxPath(t)
+	core := corePath(t)
 	coreBytes, _ := os.ReadFile(core)
 	_ = os.WriteFile(filepath.Join(stage, contract.CoreExecutable), coreBytes, 0o700)
 	hostExe := hostBinary(t, stage)

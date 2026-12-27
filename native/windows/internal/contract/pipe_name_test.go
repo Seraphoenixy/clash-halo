@@ -10,12 +10,12 @@ import (
 //
 // The UI derives the pipe name itself, so a divergence here does not fail
 // loudly in production — it shows up as "the UI cannot find its host". Only the
-// Dart side pinned these vectors before, which meant a Go-side change could
+// Rust side pinned these vectors before, which meant a Go-side change could
 // break every real installation without a single Go test failing.
 //
 // The third vector is the important one. This hash's value is 0x0a8b226546c3c1b3a,
 // and PowerShell rendered it with a leading zero ("0a8b…", 17 digits) while Go
-// and Dart emit the minimal form ("a8b…", 16 digits). The other two vectors are
+// and Rust emit the minimal form ("a8b…", 16 digits). The other two vectors are
 // values whose top nibble is non-zero, so they cannot tell the two renderings
 // apart — which is exactly how a PowerShell client came to compute a pipe name
 // the host had never created.

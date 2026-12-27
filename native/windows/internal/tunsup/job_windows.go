@@ -13,7 +13,7 @@ import (
 // it closes.
 //
 // This is the no-orphan guarantee. If the service is killed, crashes, or is
-// terminated by the SCM, the kernel closes the job handle and takes sing-box
+// terminated by the SCM, the kernel closes the job handle and takes Mihomo
 // down with it — so a TUN adapter can never be left behind by a service that
 // died without running its cleanup path.
 type Job struct {

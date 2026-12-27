@@ -9,7 +9,7 @@ import (
 
 func TestApprovedCorePin(t *testing.T) {
 	dir := t.TempDir()
-	core := filepath.Join(dir, "sing-box.exe")
+	core := filepath.Join(dir, "mihomo.exe")
 	if err := os.WriteFile(core, []byte("the approved bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}

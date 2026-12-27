@@ -240,7 +240,7 @@ func TestEgressWatchdogStopsWithTheCore(t *testing.T) {
 func TestCoreEgressProbeReadsTheDelayEndpoint(t *testing.T) {
 	var mode atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/proxies/direct/delay" {
+		if r.URL.Path != "/proxies/DIRECT/delay" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
 		if r.URL.Query().Get("url") == "" {
@@ -280,6 +280,10 @@ func TestClashControllerReadsEndpointAndSecret(t *testing.T) {
 func TestProxyOutboundTagSkipsBuiltInOutbounds(t *testing.T) {
 	withNode := `{"outbounds":[{"type":"direct","tag":"direct"},` +
 		`{"type":"block","tag":"block"},{"type":"naive","tag":"proxy"}]}`
+	directMode := `{"route":{"final":"direct"},"outbounds":[{"type":"naive","tag":"proxy"}]}`
+	if got := proxyOutboundTag([]byte(directMode)); got != "" {
+		t.Fatalf("direct mode probed inactive node %q", got)
+	}
 	if got := proxyOutboundTag([]byte(withNode)); got != "proxy" {
 		t.Fatalf("tag = %q, want proxy", got)
 	}

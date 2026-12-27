@@ -32,11 +32,6 @@ func (a *App) tunServiceInstall() (any, *contract.ErrorObj) {
 	return a.tunAdmin.Install()
 }
 
-// installTunService runs the elevated installer without checking TUN state.
-func (a *App) installTunService() *contract.ErrorObj {
-	return a.tunAdmin.InstallService()
-}
-
 // ensureTunService makes the service available for this enable.
 func (a *App) ensureTunService() (string, string) {
 	return a.tunAdmin.Ensure()

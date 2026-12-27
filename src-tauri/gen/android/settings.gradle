@@ -1,0 +1,6 @@
+include ':app'
+
+apply from: 'tauri.settings.gradle'
+
+include ":vpn"
+project(":vpn").projectDir = file("../../../native/android/vpn")

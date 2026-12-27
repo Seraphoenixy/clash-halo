@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 )
@@ -8,11 +9,21 @@ import (
 func TestNaiveH3UDPProbeDoesNotCrash(t *testing.T) {
 	configPath := os.Getenv("HALO_NAIVE_H3_CONFIG")
 	if configPath == "" {
-		configPath = "../../../../build/windows-x64/user-data/probe-3676886078/config.json"
+		t.Skip("HALO_NAIVE_H3_CONFIG 未指定 Naive H3 配置")
 	}
 	document, err := os.ReadFile(configPath)
 	if err != nil {
-		t.Skipf("需要一份 Naive H3 配置样本: %v", err)
+		t.Fatalf("无法读取 Naive H3 配置样本: %v", err)
+	}
+	var cfg struct {
+		Outbounds []struct {
+			Type string
+			Quic bool
+		}
+	}
+	if err := json.Unmarshal(document, &cfg); err != nil || len(cfg.Outbounds) == 0 ||
+		cfg.Outbounds[0].Type != "naive" || !cfg.Outbounds[0].Quic {
+		t.Fatal("Naive H3 检测需要首个出站为启用 QUIC 的 Naive 节点")
 	}
 
 	a := newTestApp(t)
@@ -32,7 +43,7 @@ func TestNaiveH3UDPProbeDoesNotCrash(t *testing.T) {
 	t.Logf("结果: ok=%v metric=%s code=%q msg=%q latency=%dms",
 		got.Ok, got.Metric, got.ErrorCode, got.ErrorMsg, got.LatencyMs)
 
-	if got.NodeID != "naive-h3" || got.Metric != metricUDP {
-		t.Fatalf("unexpected probe result: %+v", got)
+	if !got.Ok || got.NodeID != "naive-h3" || got.Metric != metricUDP {
+		t.Fatalf("Naive H3 探测失败，错误码 %q", got.ErrorCode)
 	}
 }

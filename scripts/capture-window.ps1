@@ -1,7 +1,7 @@
 # Captures the Clash Halo window to a PNG so the layout can be inspected.
 #
 # Uses PrintWindow with PW_RENDERFULLCONTENT, which is what is needed for GPU
-# composited windows such as Flutter's: a BitBlt of the screen region returns a
+# composited windows such as Tauri's: a BitBlt of the screen region returns a
 # black rectangle for them, and PrintWindow without that flag returns white.
 #Requires -Version 7.0
 param(

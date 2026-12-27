@@ -10,21 +10,19 @@ import (
 
 // tunFixture loads the shared TUN inbound fixture.
 //
-// Using the fixture rather than inline JSON keeps this test and the Dart
-// generator pinned to the same bytes: if either side drifts, one of the two
-// suites fails instead of the mismatch reaching a user's machine.
+// The Windows host and the service validate the same inbound defaults.
 func tunFixture(t *testing.T) string {
 	t.Helper()
 	for _, rel := range []string{
-		filepath.Join("..", "..", "..", "..", "tests", "fixtures", "singbox", "tun_inbound.json"),
-		filepath.Join("tests", "fixtures", "singbox", "tun_inbound.json"),
+		filepath.Join("..", "..", "..", "..", "tests", "fixtures", "halo", "tun_inbound.json"),
+		filepath.Join("tests", "fixtures", "halo", "tun_inbound.json"),
 	} {
 		b, err := os.ReadFile(rel)
 		if err == nil {
 			return string(b)
 		}
 	}
-	t.Fatal("shared fixture tests/fixtures/singbox/tun_inbound.json not found")
+	t.Fatal("shared fixture tests/fixtures/halo/tun_inbound.json not found")
 	return ""
 }
 

@@ -39,8 +39,6 @@ Unicode true
 !endif
 ; 安装程序与卸载程序的图标。NSIS 自带一个蓝色地球，用在这里会让用户看到「一个
 ; 不认识的东西要装东西」，而应用窗口、任务栏和开始菜单里都是紫色猫头。用命令行
-; 传入而不是写死路径，是因为这个 .ico 属于 Flutter 外壳的资源
-; （apps/flutter/windows/runner/resources），安装脚本不该知道它的位置。
 !ifdef APP_ICON
   !define MUI_ICON "${APP_ICON}"
   !define MUI_UNICON "${APP_ICON}"
@@ -108,7 +106,7 @@ Var Attempt
 ; ---------------------------------------------------------------------------
 ; 数据目录
 ;
-; 与应用自己的解析顺序一致（apps/flutter/lib/main.dart 的 resolveDataDir 与
+; 与应用自己的解析顺序一致（src-tauri/src/platform.rs 的 root 与
 ; halo-host 的 resolveDir）：程序旁边的 portable.flag 优先，否则
 ; %LOCALAPPDATA%\clash-halo。安装包自己不写 portable.flag，但升级一个便携目录时
 ; 它可能已经在那儿；那时停进程必须用同一个数据目录，否则会去跟一个不存在的管道
@@ -156,8 +154,8 @@ FunctionEnd
       FileClose $Handle
     ${EndIf}
   ${EndIf}
-  ${If} ${FileExists} "$INSTDIR\sing-box.exe"
-    FileOpen $Handle "$INSTDIR\sing-box.exe" a
+  ${If} ${FileExists} "$INSTDIR\mihomo.exe"
+    FileOpen $Handle "$INSTDIR\mihomo.exe" a
     ${If} ${Errors}
       StrCpy $AllUnlocked "0"
     ${Else}
@@ -218,18 +216,18 @@ FunctionEnd
 ;
 ; 为什么必须走宿主自己的退出路径，而不是 taskkill：
 ;
-;   * 宿主的 App.Shutdown 会停掉 sing-box、拆掉 TUN、并把系统代理还原成它接管
+;   * 宿主的 App.Shutdown 会停掉 mihomo、拆掉 TUN、并把系统代理还原成它接管
 ;     之前的值。直接杀掉进程这些都不做，代理注册表项就停在「指向一个已经不在的
 ;     内核」上；装完新版本、内核还没起来之前，这台机器是没有网的。
 ;   * 界面收到 host.exiting 后自己关窗口，所以停掉宿主也就关掉了界面，不必另外
-;     去杀 clash-halo.exe。而它必须关闭，否则它占着 clash-halo.exe 与 data\app.so，
+;     去杀 clash-halo.exe。而它必须关闭，否则它占着 clash-halo.exe，
 ;     新文件写不进去。
 ;
 ; 为什么用暂存目录里的新 halo-host.exe，而不是已安装的那个：
 ;
 ;   安装包可能比机器上的版本新，旧版本未必认识 --shutdown。新副本已经在
 ;   $STAGEBIN 里，它只说管道协议（host.shutdown），对所有版本的宿主都成立；而且
-;   --shutdown 在解析内核之前就返回，不要求旁边有 sing-box.exe。
+;   --shutdown 在解析内核之前就返回，不要求旁边有 mihomo.exe。
 ;
 ; 失败时不做兜底强杀：一个不肯退出的宿主，用 taskkill 结束只会留下一个指向死内核
 ; 的系统代理。宁可停下来让用户从托盘退出后再装。
@@ -243,8 +241,13 @@ Function StopInstalled
 
   Call ResolveDataDir
   DetailPrint "停止正在运行的 ${APP_NAME}…"
-  nsExec::ExecToLog '"${STAGEBIN}\halo-host.exe" --shutdown --dir "$DataDir"'
-  Pop $0
+  ClearErrors
+  ExecWait '"${STAGEBIN}\halo-host.exe" --shutdown --dir "$DataDir" --upgrade-record "$PLUGINSDIR\upgrade-proxy.json"' $0
+  ${If} ${Errors}
+    DetailPrint "升级助手启动失败"
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
   DetailPrint "--shutdown 退出码：$0"
   Call WaitForUnlock
 
@@ -283,7 +286,7 @@ Section "${APP_NAME}" SecMain
   ; 不要用 CopyFiles 把它们搬过去：CopyFiles 的第二个参数是 mask，不是目标目录，
   ; 写成 `CopyFiles "/SILENT src\*.*" "$INSTDIR"` 会把 $INSTDIR 当成 mask，于是
   ; 一个文件都不拷，而且不报错——安装目录里只剩下 data 与卸载程序，装完才发现。
-  RMDir /r "${STAGEBIN}"
+  InitPluginsDir
   SetOutPath "${STAGEBIN}"
   File "${PAYLOAD}\halo-host.exe"
 
@@ -298,10 +301,11 @@ Section "${APP_NAME}" SecMain
   SetOutPath "$INSTDIR"
   File "${PAYLOAD}\clash-halo.exe"
   File "${PAYLOAD}\halo-tun-service.exe"
-  File "${PAYLOAD}\sing-box.exe"
-  File "${PAYLOAD}\flutter_windows.dll"
-  File "${PAYLOAD}\libcronet.dll"
-  File "${PAYLOAD}\native_assets.json"
+  File "${PAYLOAD}\mihomo.exe"
+  Delete "$INSTDIR\flutter_windows.dll"
+  Delete "$INSTDIR\sing-box.exe"
+  Delete "$INSTDIR\libcronet.dll"
+  Delete "$INSTDIR\native_assets.json"
   File "${PAYLOAD}\LICENSE"
   ; 命令行工具是可选的：没有它图形界面照常使用。
   File /nonfatal "${PAYLOAD}\halo-cli.exe"
@@ -311,12 +315,12 @@ Section "${APP_NAME}" SecMain
   Delete "$INSTDIR\halo-tun-helper.exe"
   RMDir /r "${STAGEBIN}"
 
-  ; data 整棵替换，不做合并。旧的 flutter_assets 里可能还留着已经删掉的资源，而
-  ; app.so 与图标字体子集必须是这次的产物，否则界面显示的是上一版
-  ; （见 docs/agents/build.md 里「图标缺失」的两种成因）。
-  RMDir /r "$INSTDIR\data"
-  SetOutPath "$INSTDIR\data"
-  File /r "${PAYLOAD}\data\*.*"
+  ; 升级时清除旧版界面资源，用户数据库单独保留。
+  Delete "$INSTDIR\data\app.so"
+  Delete "$INSTDIR\data\icudtl.dat"
+  RMDir /r "$INSTDIR\data\flutter_assets"
+  RMDir "$INSTDIR\data"
+
 
   ; --- 4. 卸载程序与快捷方式 ---
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -341,6 +345,11 @@ Section "${APP_NAME}" SecMain
 
   ; 开机自启项不在这里写：它由应用里的开关决定（autoLaunch.set）。安装包替用户
   ; 打开它，等于替用户做了这个决定。
+
+  ; 仅成功覆盖安装后，交给新宿主在首次启动时核对并消费。
+  ${If} ${FileExists} "$PLUGINSDIR\upgrade-proxy.json"
+    CopyFiles /SILENT "$PLUGINSDIR\upgrade-proxy.json" "$DataDir"
+  ${EndIf}
 
   ${If} $OldVersion == ""
     DetailPrint "安装完成：${APP_NAME} ${APP_VERSION}"
@@ -392,6 +401,9 @@ Section "Uninstall"
     ${EndIf}
   ${EndIf}
 
+  Call un.ResolveDataDir
+  Delete "$DataDir\upgrade-proxy.json"
+
   ; 快捷方式
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
@@ -408,7 +420,7 @@ Section "Uninstall"
   Delete "$INSTDIR\halo-host.exe"
   Delete "$INSTDIR\halo-tun-helper.exe"
   Delete "$INSTDIR\halo-tun-service.exe"
-  Delete "$INSTDIR\sing-box.exe"
+  Delete "$INSTDIR\mihomo.exe"
   Delete "$INSTDIR\halo-cli.exe"
   Delete "$INSTDIR\flutter_windows.dll"
   Delete "$INSTDIR\libcronet.dll"

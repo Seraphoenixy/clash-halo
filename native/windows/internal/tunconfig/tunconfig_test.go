@@ -2,10 +2,10 @@ package tunconfig
 
 import (
 	"bytes"
+	hostcore "clash-halo/native/windows/internal/core"
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -89,9 +89,9 @@ func mustInject(t *testing.T, in string, opts Options) []byte {
 func readFixture(t *testing.T) []byte {
 	t.Helper()
 	candidates := []string{
-		filepath.Join("..", "..", "..", "tests", "fixtures", "singbox", "tun_inbound.json"),
-		filepath.Join("..", "..", "..", "..", "tests", "fixtures", "singbox", "tun_inbound.json"),
-		filepath.Join("tests", "fixtures", "singbox", "tun_inbound.json"),
+		filepath.Join("..", "..", "..", "tests", "fixtures", "halo", "tun_inbound.json"),
+		filepath.Join("..", "..", "..", "..", "tests", "fixtures", "halo", "tun_inbound.json"),
+		filepath.Join("tests", "fixtures", "halo", "tun_inbound.json"),
 	}
 	for _, candidate := range candidates {
 		if b, err := os.ReadFile(candidate); err == nil {
@@ -119,7 +119,7 @@ func TestInjectMatchesFixtureInbound(t *testing.T) {
 	// while the fixture is pretty-printed, so byte comparison would fail for a
 	// config that is in fact identical.
 	if !reflect.DeepEqual(list[idx[0]], want) {
-		t.Errorf("injected tun inbound differs from fixtures/singbox/tun_inbound.json\n got: %#v\nwant: %#v",
+		t.Errorf("injected tun inbound differs from fixtures/halo/tun_inbound.json\n got: %#v\nwant: %#v",
 			list[idx[0]], want)
 	}
 }
@@ -128,13 +128,13 @@ func TestFixtureAndOutputHaveNoLegacyAddressFields(t *testing.T) {
 	fixture := readFixture(t)
 	for _, key := range []string{"inet4_address", "inet6_address"} {
 		if bytes.Contains(fixture, []byte(key)) {
-			t.Errorf("fixture still contains %q, removed in sing-box 1.12.0", key)
+			t.Errorf("fixture contains unsupported address field %q", key)
 		}
 	}
 	out := mustInject(t, minimalBaseConfig, DefaultOptions())
 	for _, key := range []string{"inet4_address", "inet6_address"} {
 		if bytes.Contains(out, []byte(key)) {
-			t.Errorf("Inject emitted %q, which sing-box 1.14.4 refuses: %s", key, out)
+			t.Errorf("Inject emitted %q, which the compiler rejects: %s", key, out)
 		}
 		var parsed any
 		if err := json.Unmarshal(fixture, &parsed); err != nil {
@@ -224,25 +224,14 @@ func TestInjectRepairsPreviouslyGeneratedDoH(t *testing.T) {
 	}
 }
 
-func TestInjectRepairsPreviouslyGeneratedIPv6DNSRule(t *testing.T) {
-	const base = `{"dns":{"rules":[
-		{"domain":["proxy.example"],"server":"local"},
-		{"ip_version":6,"action":"reject"},
-		{"ip_version":6,"action":"reject","domain":["blocked.example"]},
-		{"ip_version":6,"action":"reject","method":"drop"}
-	]}}`
-	out := mustInject(t, base, DefaultOptions())
-	want := docOf(t, []byte(`{"rules":[
-		{"domain":["proxy.example"],"server":"local"},
-		{"ip_version":6,"action":"predefined","rcode":"NOERROR"},
-		{"ip_version":6,"action":"reject","domain":["blocked.example"]},
-		{"ip_version":6,"action":"reject","method":"drop"}
-	]}`))
-	if dns := docOf(t, out)["dns"]; !reflect.DeepEqual(dns, want) {
-		t.Fatalf("dns = %#v, want %#v", dns, want)
-	}
-	if again := mustInject(t, string(out), DefaultOptions()); string(again) != string(out) {
-		t.Fatal("rebuilding the TUN config changed the repaired rules")
+func TestInjectLeavesMihomoRoutingAndDNSIntact(t *testing.T) {
+	raw := `{"route":{"final":"direct"},"dns":{"rules":[{"ip_version":6,"action":"reject"}]}}`
+	in := docOf(t, []byte(raw))
+	out := docOf(t, mustInject(t, raw, DefaultOptions()))
+	for _, key := range []string{"route", "dns"} {
+		if !reflect.DeepEqual(in[key], out[key]) {
+			t.Errorf("injection rewrote %s", key)
+		}
 	}
 }
 
@@ -255,7 +244,7 @@ func TestInjectPreservesEverythingElse(t *testing.T) {
 		t.Errorf("top-level key count changed: %d -> %d (%s)", len(before), len(after), out)
 	}
 	for key, want := range before {
-		if key == "inbounds" || key == "route" {
+		if key == "inbounds" {
 			continue
 		}
 		got, ok := after[key]
@@ -272,61 +261,6 @@ func TestInjectPreservesEverythingElse(t *testing.T) {
 		t.Errorf("inbound tags = %v, want %v", got, want)
 	}
 
-	beforeRoute := before["route"].(map[string]any)
-	afterRoute := after["route"].(map[string]any)
-	for key, want := range beforeRoute {
-		if key == "auto_detect_interface" {
-			continue
-		}
-		if !reflect.DeepEqual(afterRoute[key], want) {
-			t.Errorf("route.%s changed\n got: %#v\nwant: %#v", key, afterRoute[key], want)
-		}
-	}
-	if afterRoute["auto_detect_interface"] != true {
-		t.Errorf("route.auto_detect_interface = %v, want true", afterRoute["auto_detect_interface"])
-	}
-
-	// Unknown keys must survive a full round trip, which is the point of the
-	// package: a config is user data we must not quietly rewrite.
-	if !reflect.DeepEqual(after["future_top_level_key"], before["future_top_level_key"]) {
-		t.Errorf("unknown top-level key did not survive: %#v", after["future_top_level_key"])
-	}
-	if !reflect.DeepEqual(after["endpoints"], before["endpoints"]) {
-		t.Errorf("endpoints did not survive: %#v", after["endpoints"])
-	}
-}
-
-func TestInjectSetsAutoDetectInterface(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-	}{
-		{name: "route absent", in: `{"inbounds":[]}`},
-		{name: "route null", in: `{"inbounds":[],"route":null}`},
-		{name: "route empty", in: `{"inbounds":[],"route":{}}`},
-		{name: "route with other keys", in: `{"inbounds":[],"route":{"final":"direct","rules":[{"outbound":"direct"}]}}`},
-		{name: "already true", in: `{"inbounds":[],"route":{"auto_detect_interface":true}}`},
-		{name: "explicitly false", in: `{"inbounds":[],"route":{"auto_detect_interface":false,"final":"proxy"}}`},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			out := mustInject(t, tc.in, DefaultOptions())
-			doc := docOf(t, out)
-			route, ok := doc["route"].(map[string]any)
-			if !ok {
-				t.Fatalf("route is %T: %s", doc["route"], out)
-			}
-			if route["auto_detect_interface"] != true {
-				t.Errorf("auto_detect_interface = %v, want true (%s)", route["auto_detect_interface"], out)
-			}
-			if tc.name == "route with other keys" && route["final"] != "direct" {
-				t.Errorf("route.final = %v, want direct", route["final"])
-			}
-			if tc.name == "explicitly false" && route["final"] != "proxy" {
-				t.Errorf("route.final = %v, want proxy", route["final"])
-			}
-		})
-	}
 }
 
 func TestInjectPreservesNaiveTransport(t *testing.T) {
@@ -363,17 +297,6 @@ func TestInjectDoesNotMutateInput(t *testing.T) {
 			t.Error("Inject returned a slice aliasing its input")
 		}
 
-		stripped, err := Strip(raw)
-		if err != nil {
-			t.Fatalf("Strip: %v", err)
-		}
-		if !bytes.Equal(raw, snapshot) {
-			t.Errorf("Strip mutated its input slice:\n got: %s\nwant: %s", raw, snapshot)
-		}
-		if len(raw) > 0 && len(stripped) > 0 && &raw[0] == &stripped[0] {
-			t.Error("Strip returned a slice aliasing its input")
-		}
-
 		var after map[string]any
 		if err := json.Unmarshal(raw, &after); err != nil {
 			t.Fatalf("input no longer parses: %v", err)
@@ -384,129 +307,46 @@ func TestInjectDoesNotMutateInput(t *testing.T) {
 	}
 }
 
-// --- strip -----------------------------------------------------------------
-
-func TestStripRemovesEveryTun(t *testing.T) {
-	in := `{"log":{"level":"warn"},"inbounds":[{"type":"tun","tag":"one"},{"type":"mixed","tag":"mixed-in"},{"type":"tun","tag":"two"}],"route":{"final":"direct","auto_detect_interface":true},"future":{"a":1}}`
-	before := docOf(t, []byte(in))
-
-	out, err := Strip([]byte(in))
-	if err != nil {
-		t.Fatalf("Strip: %v", err)
-	}
-	after := docOf(t, out)
-
-	if got := tunIndexes(inboundsOf(t, after)); len(got) != 0 {
-		t.Errorf("tun inbounds remain: %s", out)
-	}
-	if got, want := tagsOf(inboundsOf(t, after)), []string{"mixed-in"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("inbound tags = %v, want %v", got, want)
-	}
-	if !reflect.DeepEqual(after["route"], before["route"]) {
-		t.Errorf("route changed\n got: %#v\nwant: %#v", after["route"], before["route"])
-	}
-	if !reflect.DeepEqual(after["future"], before["future"]) {
-		t.Errorf("unknown key changed: %#v", after["future"])
-	}
-	if !reflect.DeepEqual(after["log"], before["log"]) {
-		t.Errorf("log changed: %#v", after["log"])
-	}
-	if ok, err := HasTunInbound(out); err != nil || ok {
-		t.Errorf("HasTunInbound after Strip = %v, %v", ok, err)
-	}
-}
-
-func TestStripKeepsEmptyInboundsArray(t *testing.T) {
-	out, err := Strip([]byte(`{"inbounds":[{"type":"tun","tag":"one"}],"route":{"final":"direct"}}`))
-	if err != nil {
-		t.Fatalf("Strip: %v", err)
-	}
-	doc := docOf(t, out)
-	raw, ok := doc["inbounds"]
-	if !ok {
-		t.Fatalf("inbounds key disappeared: %s", out)
-	}
-	list, ok := raw.([]any)
-	if !ok || list == nil {
-		t.Fatalf("inbounds = %#v, want an empty array", raw)
-	}
-	if len(list) != 0 {
-		t.Fatalf("inbounds = %#v, want empty", raw)
-	}
-}
-
-func TestStripIsNoOpWithoutTun(t *testing.T) {
-	for _, in := range []string{
-		minimalBaseConfig,
-		richConfig,
-		`{"outbounds":[]}`,
-		`{"inbounds":[]}`,
-		`{"inbounds":[{"type":"mixed","tag":"m"}]}`,
-	} {
-		out, err := Strip([]byte(in))
-		if err != nil {
-			t.Fatalf("Strip(%s): %v", in, err)
-		}
-		if string(out) != in {
-			t.Errorf("Strip is not a no-op\n got: %s\nwant: %s", out, in)
-		}
-		if len(out) > 0 && &out[0] == &[]byte(in)[0] {
-			t.Error("Strip returned a slice aliasing its input")
-		}
-	}
-}
-
-// --- query helpers ---------------------------------------------------------
-
-func TestHasTunInboundAndAdapterName(t *testing.T) {
+func TestAdapterName(t *testing.T) {
 	cases := []struct {
 		name        string
 		in          string
-		wantTun     bool
 		wantAdapter string
 		wantErr     bool
 	}{
 		{
 			name:        "tun present",
 			in:          `{"inbounds":[{"type":"mixed","tag":"m"},{"type":"tun","tag":"tun-in","interface_name":"clash-halo"}]}`,
-			wantTun:     true,
 			wantAdapter: "clash-halo",
 		},
 		{
-			name:    "no tun",
-			in:      `{"inbounds":[{"type":"mixed","tag":"m"}]}`,
-			wantTun: false,
+			name: "no tun",
+			in:   `{"inbounds":[{"type":"mixed","tag":"m"}]}`,
 		},
 		{
-			name:    "no inbounds key",
-			in:      `{"outbounds":[{"type":"direct","tag":"direct"}]}`,
-			wantTun: false,
+			name: "no inbounds key",
+			in:   `{"outbounds":[{"type":"direct","tag":"direct"}]}`,
 		},
 		{
-			name:    "inbounds null",
-			in:      `{"inbounds":null}`,
-			wantTun: false,
+			name: "inbounds null",
+			in:   `{"inbounds":null}`,
 		},
 		{
-			name:    "inbounds empty",
-			in:      `{"inbounds":[]}`,
-			wantTun: false,
+			name: "inbounds empty",
+			in:   `{"inbounds":[]}`,
 		},
 		{
-			name:    "tun without interface_name",
-			in:      `{"inbounds":[{"type":"tun","tag":"t"}]}`,
-			wantTun: true,
+			name: "tun without interface_name",
+			in:   `{"inbounds":[{"type":"tun","tag":"t"}]}`,
 		},
 		{
 			name:        "first tun wins",
 			in:          `{"inbounds":[{"type":"tun","tag":"a","interface_name":"first"},{"type":"tun","tag":"b","interface_name":"second"}]}`,
-			wantTun:     true,
 			wantAdapter: "first",
 		},
 		{
 			name:        "non-object element is skipped",
 			in:          `{"inbounds":["junk",{"type":"tun","tag":"t","interface_name":"clash-halo"}]}`,
-			wantTun:     true,
 			wantAdapter: "clash-halo",
 		},
 		{
@@ -514,7 +354,6 @@ func TestHasTunInboundAndAdapterName(t *testing.T) {
 			// must be recognised as the tun inbound it is.
 			name:        "canonical fixture wrapped in inbounds",
 			in:          `{"inbounds":[` + string(bytes.TrimSpace(readFixture(t))) + `]}`,
-			wantTun:     true,
 			wantAdapter: "clash-halo",
 		},
 		{name: "malformed JSON", in: `{"inbounds":`, wantErr: true},
@@ -525,23 +364,13 @@ func TestHasTunInboundAndAdapterName(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotTun, err := HasTunInbound([]byte(tc.in))
+			adapter, err := AdapterName([]byte(tc.in))
 			if tc.wantErr {
 				if err == nil {
-					t.Fatalf("HasTunInbound accepted %s", tc.in)
-				}
-				if _, err := AdapterName([]byte(tc.in)); err == nil {
 					t.Fatalf("AdapterName accepted %s", tc.in)
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("HasTunInbound: %v", err)
-			}
-			if gotTun != tc.wantTun {
-				t.Errorf("HasTunInbound = %v, want %v", gotTun, tc.wantTun)
-			}
-			adapter, err := AdapterName([]byte(tc.in))
 			if err != nil {
 				t.Fatalf("AdapterName: %v", err)
 			}
@@ -634,7 +463,7 @@ func TestInjectAcceptsBoundaryOptions(t *testing.T) {
 	opts.Address6 = "  fd00::1/126  "
 	out := mustInject(t, minimalBaseConfig, opts)
 	tun := inboundsOf(t, docOf(t, out))[1].(map[string]any)
-	if !reflect.DeepEqual(tun["address"], []any{"172.19.0.1/30", "fd00::1/126"}) {
+	if !reflect.DeepEqual(tun["address"], []any{"198.18.0.1/30", "fd00::1/126"}) {
 		t.Errorf("address = %#v", tun["address"])
 	}
 	// Exactly the byte limit, and spaces inside the name, are both allowed.
@@ -676,12 +505,6 @@ func TestMalformedInputIsRejectedNotPanicked(t *testing.T) {
 		if _, err := Inject([]byte(in), DefaultOptions()); err == nil {
 			t.Errorf("Inject accepted %q", in)
 		}
-		if _, err := Strip([]byte(in)); err == nil {
-			t.Errorf("Strip accepted %q", in)
-		}
-		if _, err := HasTunInbound([]byte(in)); err == nil {
-			t.Errorf("HasTunInbound accepted %q", in)
-		}
 		if _, err := AdapterName([]byte(in)); err == nil {
 			t.Errorf("AdapterName accepted %q", in)
 		}
@@ -712,7 +535,7 @@ func TestInjectReturnsCompactJSON(t *testing.T) {
 // --- real core -------------------------------------------------------------
 
 // TestCoreCheckInjectedConfig validates the injected config with the real
-// locked core. It is skipped unless HALO_SINGBOX is set, matching the
+// locked core. It is skipped unless HALO_MIHOMO is set, matching the
 // repository convention; the fixture parity test above is what guards the
 // field names when no binary is available.
 func TestCoreCheckInjectedConfig(t *testing.T) {
@@ -736,21 +559,17 @@ func TestCoreCheckInjectedConfig(t *testing.T) {
 		t.Fatalf("close config: %v", err)
 	}
 
-	combined, err := exec.Command(core, "check", "-c", path).CombinedOutput()
-	if err != nil {
-		t.Fatalf("sing-box check failed: %v\nconfig: %s\noutput:\n%s", err, out, combined)
-	}
-	if len(bytes.TrimSpace(combined)) != 0 {
-		t.Fatalf("sing-box check printed output for a valid config:\n%s", combined)
+	if err := hostcore.Validate(core, path); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// coreBinary resolves HALO_SINGBOX, tolerating an MSYS-style /c/... path.
+// coreBinary resolves HALO_MIHOMO, tolerating an MSYS-style /c/... path.
 func coreBinary(t *testing.T) string {
 	t.Helper()
-	raw := strings.TrimSpace(os.Getenv("HALO_SINGBOX"))
+	raw := strings.TrimSpace(os.Getenv("HALO_MIHOMO"))
 	if raw == "" {
-		t.Skip("HALO_SINGBOX is not set; skipping the real sing-box check")
+		t.Skip("HALO_MIHOMO is not set; skipping the real mihomo -t")
 	}
 	tried := []string{raw}
 	if alt := msysPath(raw); alt != "" {
@@ -764,7 +583,7 @@ func coreBinary(t *testing.T) string {
 			}
 		}
 	}
-	t.Fatalf("HALO_SINGBOX=%q is not an existing file (tried %v)", raw, tried)
+	t.Fatalf("HALO_MIHOMO=%q is not an existing file (tried %v)", raw, tried)
 	return ""
 }
 

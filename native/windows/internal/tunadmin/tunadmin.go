@@ -170,16 +170,7 @@ func (m *Manager) Ensure() (string, string) {
 		d.MarkTun(state.TunPending, message, 0, "", false)
 		d.Log.Writef("[host] TUN 服务需要更新（core=%v runtime=%d/%d）",
 			coreMatches, ping.CoreRuntime, tunservice.CoreRuntimeVersion)
-		if errObj := m.InstallService(); errObj != nil {
-			if errObj.Code == contract.ErrElevationDenied {
-				return "denied", errObj.Detail
-			}
-			return "failed", errObj.Message + "：" + errObj.Detail
-		}
-		if _, ok := m.waitForService(20 * time.Second); ok {
-			return "ready", ""
-		}
-		return "failed", "服务更新后控制管道不可达"
+		return m.installAndWait("服务更新后控制管道不可达")
 	}
 
 	if _, err := os.Stat(d.ServicePath()); err != nil {
@@ -195,6 +186,10 @@ func (m *Manager) Ensure() (string, string) {
 	}
 	d.MarkTun(state.TunPending, message, 0, "", false)
 	d.Log.Writef("[host] %s", message)
+	return m.installAndWait("服务安装成功但控制管道不可达")
+}
+
+func (m *Manager) installAndWait(timeoutMessage string) (string, string) {
 	if errObj := m.InstallService(); errObj != nil {
 		if errObj.Code == contract.ErrElevationDenied {
 			return "denied", errObj.Detail
@@ -204,7 +199,7 @@ func (m *Manager) Ensure() (string, string) {
 	if _, ok := m.waitForService(20 * time.Second); ok {
 		return "ready", ""
 	}
-	return "failed", "服务安装成功但控制管道不可达"
+	return "failed", timeoutMessage
 }
 
 // Uninstall stops TUN, then removes the service registration.

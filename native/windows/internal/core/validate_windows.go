@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
-// validateTimeout bounds `sing-box check`.
+// validateTimeout bounds `mihomo -t`.
 //
 // The check runs while applyMu and tunMu are held, and a config that makes the
 // core hang (a blocking outbound probe, for example) would otherwise hold the
@@ -18,7 +19,7 @@ import (
 // behind it.
 const validateTimeout = 30 * time.Second
 
-// Validate runs `sing-box check` and folds stderr into the returned error.
+// Validate runs `mihomo -t` and folds stderr into the returned error.
 //
 // Exit code 1 with a structural message is the documented failure mode; a run
 // that cannot even start the binary is reported differently so the UI never
@@ -29,8 +30,14 @@ func Validate(corePath, configPath string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), validateTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, corePath, "check", "-c", configPath, "--disable-color")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	cmd, err := Command(ctx, corePath, filepath.Dir(configPath), raw, true)
+	if err != nil {
+		return err
+	}
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil

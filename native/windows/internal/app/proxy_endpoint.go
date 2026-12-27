@@ -1,11 +1,73 @@
 package app
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"clash-halo/native/windows/internal/state"
 )
+
+// LiveSnapshot leaves the restore record intact while publishing only the
+// proxy actually configured in Windows and served by the current core.
+func (a *App) LiveSnapshot() state.Snapshot {
+	s := a.Store.Snapshot()
+	p := &s.SystemProxy
+	owned := p.Enabled && p.Restorable && p.AppliedProxyEnable == 1 && p.AppliedValue == p.Endpoint
+	p.Enabled = false
+	p.Status = "unknown"
+	if s.CoreState == state.CoreRunning && s.TunState != state.TunEnabled && s.TunState != state.TunPending &&
+		(s.CorePID <= 0 || a.Supervisor.Pid() != s.CorePID) {
+		s.CoreState, s.CorePID = state.CoreStopped, 0
+	}
+	cur, err := a.Proxy.Read()
+	switch {
+	case err != nil:
+		return s
+	case !cur.Enable:
+		p.Status = "off"
+	case !owned || cur.Server != p.Endpoint:
+		p.Status = "external"
+	default:
+		p.Status = "unavailable"
+		if s.CoreState != state.CoreRunning || s.TunState == state.TunEnabled || s.TunState == state.TunPending {
+			return s
+		}
+		port := a.activeMixedPort(s.ConfigHash)
+		if port > 0 && p.Endpoint == fmt.Sprintf("127.0.0.1:%d", port) && ownsMixedListener(s.CorePID, port) {
+			p.Enabled = true
+			p.Status = "ready"
+		}
+	}
+	return s
+}
+
+func verifiedConfig(path, hash string) []byte {
+	raw, err := os.ReadFile(path)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != hash {
+		return nil
+	}
+	return raw
+}
+
+// The active configuration can exceed 1 MB. Parse it once per applied hash.
+func (a *App) activeMixedPort(hash string) int {
+	a.mixedMu.Lock()
+	defer a.mixedMu.Unlock()
+	if hash == "" {
+		return 0
+	}
+	if hash != a.mixedHash {
+		raw := verifiedConfig(a.activeConfigPath(), hash)
+		if raw == nil {
+			return 0
+		}
+		a.mixedPort = mixedInboundPort(string(raw))
+		a.mixedHash = hash
+	}
+	return a.mixedPort
+}
 
 // mixedInboundPort returns the port a generated config listens on for mixed
 // traffic, or 0 when the document has no such inbound.
@@ -54,16 +116,23 @@ func mixedInboundPort(document string) int {
 // while the proxy is already on would overwrite the restore bookkeeping and
 // leave the user's own proxy setting unrecoverable.
 func (a *App) repointSystemProxy(document string) {
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
 	snapshot := a.Store.Snapshot()
-	if !snapshot.SystemProxy.Enabled {
-		return
-	}
 	port := mixedInboundPort(document)
 	if port <= 0 {
 		return
 	}
 	endpoint := fmt.Sprintf("127.0.0.1:%d", port)
 	if endpoint == snapshot.SystemProxy.Endpoint {
+		return
+	}
+	if !snapshot.SystemProxy.Enabled {
+		_, _ = a.Store.Update(func(s *state.Snapshot) { s.SystemProxy.Endpoint = endpoint })
+		return
+	}
+	cur, readErr := a.Proxy.Read()
+	if readErr != nil || !cur.Enable || cur.Server != snapshot.SystemProxy.AppliedValue {
 		return
 	}
 	_, applied, err := a.Proxy.Apply(endpoint)

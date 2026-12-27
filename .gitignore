@@ -2,7 +2,6 @@
 .tmp/
 prototype/bin/
 prototype/runtime/
-**/.dart_tool/
 **/build/
 
 # tools/ 下的图标生成脚本是 Python 的
@@ -25,7 +24,6 @@ __pycache__/
 **/core-output.log
 **/tun-core.log
 **/host.log
-**/flutter_*.log
 **/crash-*.log
 
 # 数据库与其 WAL/SHM 伴随文件：本地业务数据，不属于源码。
@@ -54,8 +52,16 @@ __pycache__/
 # 目录不存在是正常的。
 docs/images/
 
-# Android 移动内核库：从锁定的 sing-box v1.14.4 源码构建（native/android/README.md），
-# 79MB+ 级二进制不入库，与 prototype/bin 同理。libs/ 是解包后的 jar/aar，
-# jniLibs/ 是运行时 .so；两者都由 native/android/README.md 的构建步骤生成。
+# Android Mihomo 构建产物
 native/android/vpn/libs/
 native/android/vpn/src/main/jniLibs/
+
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+/src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/.kotlin/
+/src-tauri/gen/android/app/src/main/jniLibs/
+/src-tauri/gen/android/app/src/main/assets/
+/src-tauri/gen/android/local.properties

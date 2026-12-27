@@ -54,12 +54,11 @@ if ($singleFile) {
   $BuildDir = (Resolve-Path $BuildDir).Path
 }
 
-# The core is third-party; it is listed because Windows checks it too when the
-# host launches it, but signing it is optional and must respect its licence.
+# 已校验的第三方内核保留原始哈希，TUN 服务按此哈希验证。
 $targets = if ($singleFile) {
   @(Split-Path $FilePath -Leaf)
 } else {
-  @('clash-halo.exe', 'halo-host.exe', 'halo-tun-service.exe', 'sing-box.exe')
+  @('clash-halo.exe', 'halo-host.exe', 'halo-tun-service.exe')
 }
 
 function Get-FileState([string]$path) {

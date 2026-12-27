@@ -11,7 +11,7 @@ import (
 //	-X=clash-halo/native/windows/internal/tunservice.approvedCoreSHA256=<hash>
 //
 // It is the strongest form of "approved core": the hash is part of the signed
-// service binary, so replacing sing-box.exe in the user-writable app directory
+// service binary, so replacing mihomo.exe in the user-writable app directory
 // before the first TUN enable cannot hand LocalSystem a different executable.
 // An empty value means the binary was built without stamping (development);
 // then the hash recorded at install time is used, which only protects against

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"clash-halo/mihomo"
 	"clash-halo/native/windows/internal/state"
+	"clash-halo/native/windows/internal/tunconfig"
 )
 
 // The probe's own config must not carry the active core's listener or
@@ -55,13 +58,25 @@ func TestPrepareProbeDocumentDropsActiveCore(t *testing.T) {
 	}
 }
 
+func TestProbeOnlyEmitsMihomoBindingOptions(t *testing.T) {
+	e := &probeEgress{Name: "WLAN", IPv4: net.IPv4(192, 0, 2, 1), DNSListen: "127.0.0.1:5353"}
+	raw, err := prepareProbeDocument(`{"outbounds":[{"type":"direct","tag":"direct"}]}`, 45872, "u", "p", e, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"inet4_bind_address", "auto_detect_interface", "default_domain_resolver"} {
+		if strings.Contains(string(raw), key) {
+			t.Errorf("redundant probe field: %s", key)
+		}
+	}
+}
+
 func TestPrepareProbeDocumentBindsEgress(t *testing.T) {
 	document := `{
 	  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen_port": 7890}],
 	  "outbounds": [
 	    {"type": "direct", "tag": "direct"},
-	    {"type": "block", "tag": "block"},
-	    {"type": "selector", "tag": "sel", "outbounds": ["direct"]}
+	    {"type": "block", "tag": "block"}
 	  ]
 	}`
 	egress := &probeEgress{Name: "WLAN", IPv4: net.IPv4(192, 168, 1, 20), DNSListen: "127.0.0.1:5353"}
@@ -75,23 +90,28 @@ func TestPrepareProbeDocumentBindsEgress(t *testing.T) {
 	}
 	outbounds := doc["outbounds"].([]any)
 	direct := outbounds[0].(map[string]any)
-	if direct["inet4_bind_address"] != "192.168.1.20" {
-		t.Fatalf("direct outbound not bound to the physical address: %v", direct)
-	}
-	if _, ok := direct["bind_interface"]; ok {
-		t.Fatal("bind_interface must stay out: it breaks the direct outbound under TUN")
+	if direct["bind_interface"] != "WLAN" {
+		t.Fatal("测速未绑定物理网卡")
 	}
 	block := outbounds[1].(map[string]any)
-	if _, ok := block["inet4_bind_address"]; ok {
+	if _, ok := block["bind_interface"]; ok {
 		t.Fatal("block outbound must not gain dial fields")
 	}
-	route := doc["route"].(map[string]any)
-	if route["auto_detect_interface"] != false {
-		t.Fatalf("auto_detect_interface = %v", route["auto_detect_interface"])
+	compiled, err := mihomo.Compile(body, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	resolver := route["default_domain_resolver"].(map[string]any)
-	if resolver["server"] != "probe-local" {
-		t.Fatalf("default_domain_resolver = %v", resolver)
+	var actual struct {
+		Interface string `json:"interface-name"`
+		DNS       struct {
+			Nameservers []string `json:"nameserver"`
+		} `json:"dns"`
+	}
+	if err := json.Unmarshal(compiled, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if actual.Interface != egress.Name || len(actual.DNS.Nameservers) != 1 || actual.DNS.Nameservers[0] != egress.DNSListen {
+		t.Fatalf("unexpected Mihomo egress: %+v", actual)
 	}
 	dns := doc["dns"].(map[string]any)
 	servers := dns["servers"].([]any)
@@ -120,29 +140,20 @@ func TestBareEndpointProbeIsRejected(t *testing.T) {
 	}
 }
 
-func TestDNSRelayForwardsThroughBoundSocket(t *testing.T) {
-	upstream, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Skipf("loopback UDP unavailable: %v", err)
-	}
-	defer upstream.Close()
-	go func() {
-		buf := make([]byte, 512)
-		n, from, err := upstream.ReadFromUDP(buf)
-		if err != nil {
-			return
+func TestDoHRelayForwardsFromBoundSocket(t *testing.T) {
+	egress := &probeEgress{IPv4: net.IPv4(127, 0, 0, 1)}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		host, _, _ := net.SplitHostPort(req.RemoteAddr)
+		if host != egress.IPv4.String() || req.Method != http.MethodPost || req.Header.Get("Content-Type") != "application/dns-message" {
+			t.Errorf("unexpected DNS request from %s", req.RemoteAddr)
 		}
-		_, _ = upstream.WriteToUDP(append([]byte("reply:"), buf[:n]...), from)
-	}()
-
-	egress := &probeEgress{
-		Name: "loopback-test",
-		IPv4: net.IPv4(127, 0, 0, 1),
-		DNS:  upstream.LocalAddr().String(),
-	}
-	relay, err := startDNSRelay(egress)
+		_, _ = w.Write([]byte("reply:"))
+		_, _ = io.Copy(w, req.Body)
+	}))
+	defer upstream.Close()
+	relay, err := startDoHRelay(egress, upstream.URL)
 	if err != nil {
-		t.Fatalf("relay: %v", err)
+		t.Fatal(err)
 	}
 	defer relay.Close()
 
@@ -170,22 +181,27 @@ func TestDiscoverProbeEgressFindsAPhysicalPath(t *testing.T) {
 	if err != nil {
 		t.Skipf("no physical adapter on this machine: %v", err)
 	}
-	if e.Name == "" || e.IPv4 == nil || e.DNS == "" {
+	if e.Name == "" || e.IPv4 == nil {
 		t.Fatalf("incomplete egress: %+v", e)
 	}
 	if e.IPv4.IsLoopback() || e.IPv4.IsLinkLocalUnicast() {
 		t.Fatalf("unexpected address: %v", e.IPv4)
 	}
-	t.Logf("egress: %s %s dns=%s metric-owner index=%d", e.Name, e.IPv4, e.DNS, e.IfIndex)
+	t.Logf("egress: %s %s", e.Name, e.IPv4)
 }
 
-// The snapshot flag must gate the TUN egress path: no TUN means no rewrite.
-func TestProbeEgressOnlyWhenTunActive(t *testing.T) {
-	// Covered indirectly by TestPrepareProbeDocumentDropsActiveCore (egress
-	// nil) and TestPrepareProbeDocumentBindsEgress (egress set). This test pins
-	// the state constant used by runProbes.
-	if state.TunEnabled == "" {
-		t.Fatal("TunEnabled must not be empty")
+func TestPhysicalResolverRequiresRelay(t *testing.T) {
+	e := &probeEgress{IPv4: net.IPv4(127, 0, 0, 1)}
+	missingNIC := &probeEgress{DNSListen: "127.0.0.1:5353"}
+	if _, err := prepareProbeDocument(`{"outbounds":[{"type":"direct","tag":"direct"}]}`, 45872, "u", "p", missingNIC, ""); err == nil {
+		t.Fatal("probe without an interface must not use the default route")
+	}
+	if _, err := e.resolve(context.Background(), "test.invalid"); err == nil {
+		t.Fatal("missing relay must not trigger a system DNS lookup")
+	}
+	ip, err := e.resolve(context.Background(), "192.0.2.1")
+	if err != nil || ip.String() != "192.0.2.1" {
+		t.Fatalf("literal IP: %v, %v", ip, err)
 	}
 }
 
@@ -198,21 +214,50 @@ func mustUDPAddr(t *testing.T, raw string) *net.UDPAddr {
 	return addr
 }
 
+// Require the same live Windows adapter before and after each network probe.
+func requireLiveTun(t *testing.T) string {
+	t.Helper()
+	adapter := strings.TrimSpace(os.Getenv("HALO_PROBE_EGRESS_EXCLUDE"))
+	if adapter == "" {
+		t.Skip("set HALO_PROBE_EGRESS_EXCLUDE to the live TUN adapter name")
+	}
+	verify := func(index int) int {
+		t.Helper()
+		iface, err := net.InterfaceByName(adapter)
+		if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 ||
+			(index != 0 && iface.Index != index) {
+			t.Fatalf("TUN adapter %q unavailable or changed: %v", adapter, err)
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := tunconfig.DefaultOptions().Address
+		for _, a := range addrs {
+			if a.String() == want {
+				return iface.Index
+			}
+		}
+		t.Fatalf("TUN adapter %q has no address %s", adapter, want)
+		return 0
+	}
+	index := verify(0)
+	t.Cleanup(func() { verify(index) })
+	return adapter
+}
+
 // TestDNSRelayPublicUnderTun checks the relay against the physical resolver,
 // not only the loopback upstream used by the unit test.
 func TestDNSRelayPublicUnderTun(t *testing.T) {
 	if os.Getenv("HALO_PROBE_EGRESS_NET") != "1" {
 		t.Skip("set HALO_PROBE_EGRESS_NET=1 to run the networked DNS test")
 	}
-	adapter := strings.TrimSpace(os.Getenv("HALO_PROBE_EGRESS_EXCLUDE"))
-	if adapter == "" {
-		t.Skip("set HALO_PROBE_EGRESS_EXCLUDE to the live TUN adapter name")
-	}
+	adapter := requireLiveTun(t)
 	egress, err := discoverProbeEgress(adapter)
 	if err != nil {
 		t.Skipf("no physical egress: %v", err)
 	}
-	relay, err := startDoHRelay(egress)
+	relay, err := startDoHRelay(egress, probeDoHURL)
 	if err != nil {
 		t.Fatalf("dns relay: %v", err)
 	}
@@ -227,9 +272,9 @@ func TestDNSRelayPublicUnderTun(t *testing.T) {
 	defer cancel()
 	ips, err := resolver.LookupHost(ctx, "www.baidu.com")
 	if err != nil {
-		t.Fatalf("relay lookup via %s failed: %v", egress.DNS, err)
+		t.Fatalf("relay lookup via %s failed: %v", probeDoHURL, err)
 	}
-	t.Logf("relay via %s -> %v", egress.DNS, ips)
+	t.Logf("relay via %s -> %v", probeDoHURL, ips)
 }
 
 // TestProbeConfigThroughPhysicalEgress exercises the actual binding support in
@@ -249,13 +294,13 @@ func TestProbeConfigThroughPhysicalEgress(t *testing.T) {
 	if err != nil {
 		t.Skipf("no physical egress: %v", err)
 	}
-	relay, err := startDoHRelay(egress)
+	relay, err := startDoHRelay(egress, probeDoHURL)
 	if err != nil {
 		t.Fatalf("dns relay: %v", err)
 	}
 	defer relay.Close()
 	egress.DNSListen = relay.Addr()
-	t.Logf("egress %s (%s) dns=%s relay=%s", egress.Name, egress.IPv4, egress.DNS, relay.Addr())
+	t.Logf("egress %s (%s) dns=%s relay=%s", egress.Name, egress.IPv4, probeDoHURL, relay.Addr())
 
 	target := strings.TrimSpace(os.Getenv("HALO_PROBE_URL"))
 	if target == "" {
@@ -276,10 +321,7 @@ func TestTunBypassRunsProbeWithRealTun(t *testing.T) {
 	if os.Getenv("HALO_PROBE_EGRESS_NET") != "1" {
 		t.Skip("set HALO_PROBE_EGRESS_NET=1 to run the networked TUN test")
 	}
-	adapter := strings.TrimSpace(os.Getenv("HALO_PROBE_EGRESS_EXCLUDE"))
-	if adapter == "" {
-		t.Skip("set HALO_PROBE_EGRESS_EXCLUDE to the live TUN adapter name")
-	}
+	adapter := requireLiveTun(t)
 	a := newTestApp(t)
 	_, _ = a.Store.Update(func(s *state.Snapshot) {
 		s.TunState = state.TunEnabled
@@ -309,10 +351,7 @@ func TestTunBypassRawTCPWithRealTun(t *testing.T) {
 	if os.Getenv("HALO_PROBE_EGRESS_NET") != "1" {
 		t.Skip("set HALO_PROBE_EGRESS_NET=1 to run the networked TUN test")
 	}
-	adapter := strings.TrimSpace(os.Getenv("HALO_PROBE_EGRESS_EXCLUDE"))
-	if adapter == "" {
-		t.Skip("set HALO_PROBE_EGRESS_EXCLUDE to the live TUN adapter name")
-	}
+	adapter := requireLiveTun(t)
 	a := newTestApp(t)
 	_, _ = a.Store.Update(func(s *state.Snapshot) {
 		s.TunState = state.TunEnabled
@@ -335,10 +374,7 @@ func TestTunBypassDownloadWithRealTun(t *testing.T) {
 	if os.Getenv("HALO_PROBE_EGRESS_NET") != "1" {
 		t.Skip("set HALO_PROBE_EGRESS_NET=1 to run the networked TUN test")
 	}
-	adapter := strings.TrimSpace(os.Getenv("HALO_PROBE_EGRESS_EXCLUDE"))
-	if adapter == "" {
-		t.Skip("set HALO_PROBE_EGRESS_EXCLUDE to the live TUN adapter name")
-	}
+	adapter := requireLiveTun(t)
 	a := newTestApp(t)
 	_, _ = a.Store.Update(func(s *state.Snapshot) {
 		s.TunState = state.TunEnabled
@@ -400,47 +436,7 @@ func TestProbeConfigDoesNotDialActiveProxy(t *testing.T) {
 	}
 }
 
-// The shipped build must enable the bypass: this is the requirement that
-// node ranking measures the node, not the current tunnel.
-func TestTunBypassEnabledByDefault(t *testing.T) {
-	if !probeTunBypassEnabled {
-		t.Fatal("TUN measurement bypass is disabled")
-	}
-}
-
-// While the bypass is disabled, a TUN-active run is refused rather than
-// measured through the tunnel. The default is enabled; this test overrides it
-// to keep the refusal path covered for builds that turn it off.
-func TestTunActiveWithoutBypassRefusesMeasurement(t *testing.T) {
-	old := probeTunBypassEnabled
-	probeTunBypassEnabled = false
-	t.Cleanup(func() { probeTunBypassEnabled = old })
-
-	a := newTestApp(t)
-	_, _ = a.Store.Update(func(s *state.Snapshot) {
-		s.TunState = state.TunEnabled
-	})
-	p := speedParams{
-		Metric:    metricProxyLatency,
-		Endpoints: []string{"127.0.0.1:12345"},
-		NodeIDs:   []string{"n1"},
-	}
-	results := a.runProbes(p, make(chan struct{}))
-	if len(results) != 1 || results[0].ErrorCode != "tun_bypass_disabled" {
-		t.Fatalf("results = %+v", results)
-	}
-	if !strings.Contains(results[0].ErrorMsg, "尚未启用") {
-		t.Fatalf("message = %q", results[0].ErrorMsg)
-	}
-}
-
-// With the bypass enabled, a bare endpoint is still refused (it cannot be
-// rebound); a configured probe goes through the physical-egress path.
 func TestTunActiveWithBypassRejectsBareEndpoint(t *testing.T) {
-	old := probeTunBypassEnabled
-	probeTunBypassEnabled = true
-	t.Cleanup(func() { probeTunBypassEnabled = old })
-
 	a := newTestApp(t)
 	_, _ = a.Store.Update(func(s *state.Snapshot) {
 		s.TunState = state.TunEnabled

@@ -2,10 +2,6 @@
 # the rebuild can replace halo-host.exe without leaving an orphaned tray process
 # holding host.lock.
 #
-# Mirrors contract.PipeNameFor: filepath.Clean, backslashes to slashes, lower
-# case, FNV-1a 64 as unpadded hex. BigInteger is deliberate: PowerShell would
-# promote an overflowing uint64 multiplication to a double and silently produce
-# a different hash.
 #Requires -Version 7.0
 param(
     [string]$DataDir = (Join-Path $env:LOCALAPPDATA 'clash-halo')
@@ -13,23 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-function Get-PipeName([string]$Base) {
-    $s = ($Base -replace '\\', '/') -replace '/+', '/'
-    $s = $s.ToLowerInvariant().TrimEnd('/')
-    if ([string]::IsNullOrEmpty($s)) { return 'clash-halo-host-v1' }
-    $h = [System.Numerics.BigInteger]14695981039346656037
-    $prime = [System.Numerics.BigInteger]1099511628211
-    $mask = [System.Numerics.BigInteger]::Pow(2, 64) - 1
-    foreach ($b in [System.Text.Encoding]::UTF8.GetBytes($s)) {
-        $h = $h -bxor [System.Numerics.BigInteger]$b
-        $h = ($h * $prime) -band $mask
-    }
-    $hex = $h.ToString('x').TrimStart('0')
-    if ([string]::IsNullOrEmpty($hex)) { $hex = '0' }
-    return 'clash-halo-host-v1-' + $hex
-}
+. (Join-Path $PSScriptRoot 'pipe-name.ps1')
 
-$pipeName = Get-PipeName $DataDir
+$pipeName = Get-HaloPipeName $DataDir
 Write-Host "pipe: $pipeName"
 
 $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut)

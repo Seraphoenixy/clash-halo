@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ import (
 // A wrongly named candidate must be refused *without being executed*.
 //
 // The regression this guards is concrete: probing an arbitrary path launched the
-// Flutter UI, and the probe then blocked forever waiting for a window to close.
+// Tauri UI, and the probe then blocked forever waiting for a window to close.
 // If that behaviour ever returns, this test hangs rather than passing, which is
 // the honest failure mode.
 func TestAssertCoreRejectsWrongNameWithoutExecuting(t *testing.T) {
@@ -27,42 +28,21 @@ func TestAssertCoreRejectsWrongNameWithoutExecuting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := assertCore(wrong); err == nil {
-		t.Fatal("a candidate not named sing-box.exe must be refused")
+		t.Fatal("a candidate not named mihomo.exe must be refused")
 	}
 }
 
-// TestUIBinaryNameMatchesBuild keeps the tray's "open the UI" working.
-//
-// The name lives in two toolchains — uiExecutable here and BINARY_NAME in the
-// Flutter CMake project — with nothing else connecting them. They had already
-// drifted once: the tray looked for clash-halo.exe while the build produced
-// halo.exe, so the menu item did nothing and reported nothing. A silent no-op is
-// the worst possible failure mode, so it is pinned rather than trusted.
 func TestUIBinaryNameMatchesBuild(t *testing.T) {
-	if !strings.HasSuffix(uiExecutable, ".exe") {
-		t.Fatalf("uiExecutable must keep the .exe suffix the tray stats for: %q", uiExecutable)
-	}
-	want := strings.TrimSuffix(uiExecutable, ".exe")
-	var candidates []string
-	for _, rel := range [][]string{
-		{"..", "..", "..", "..", "apps", "flutter", "windows", "CMakeLists.txt"},
-		{"apps", "flutter", "windows", "CMakeLists.txt"},
-	} {
-		candidates = append(candidates, filepath.Join(rel...))
-	}
-	var raw []byte
-	var err error
-	for _, c := range candidates {
-		if raw, err = os.ReadFile(c); err == nil {
-			break
-		}
-	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "src-tauri", "tauri.conf.json"))
 	if err != nil {
-		t.Skipf("Flutter CMakeLists not readable (%v); cannot check the UI name agreement", err)
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `set(BINARY_NAME "`+want+`")`) {
-		t.Fatalf("apps/flutter/windows/CMakeLists.txt does not set BINARY_NAME %q; "+
-			"the tray would launch nothing", want)
+	var cfg struct{ MainBinaryName string }
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MainBinaryName+".exe" != uiExecutable {
+		t.Fatalf("托盘启动文件与 Tauri 配置不一致: %s", cfg.MainBinaryName)
 	}
 	// The tray also looks in these places, so they must stay derived from the
 	// single constant rather than growing their own literals.
@@ -77,16 +57,16 @@ func TestUIBinaryNameMatchesBuild(t *testing.T) {
 	}
 }
 
-// A correctly named file that is not sing-box must still be refused, and the
+// A correctly named file that is not Mihomo must still be refused, and the
 // error must be the probe's failure rather than a panic.
 func TestAssertCoreRejectsCorrectlyNamedGarbage(t *testing.T) {
 	dir := t.TempDir()
-	fake := filepath.Join(dir, "sing-box.exe")
+	fake := filepath.Join(dir, "mihomo.exe")
 	if err := os.WriteFile(fake, []byte("garbage, not a PE image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := assertCore(fake); err == nil {
-		t.Fatal("a non-sing-box file named sing-box.exe must be refused")
+		t.Fatal("a non-Mihomo file named mihomo.exe must be refused")
 	}
 }
 
@@ -147,9 +127,9 @@ func TestHostStartedByUIDoesNotOpenAnotherWindow(t *testing.T) {
 func testCorePath(t *testing.T) string {
 	t.Helper()
 	for _, c := range []string{
-		os.Getenv("HALO_SINGBOX"),
-		filepath.Join("..", "..", "..", "prototype", "bin", "sing-box.exe"),
-		filepath.Join("..", "..", "..", ".tmp", "windows-release", "sing-box.exe"),
+		os.Getenv("HALO_MIHOMO"),
+		filepath.Join("..", "..", "..", "prototype", "bin", "mihomo.exe"),
+		filepath.Join("..", "..", "..", ".tmp", "windows-release", "mihomo.exe"),
 	} {
 		if c == "" {
 			continue
@@ -162,6 +142,6 @@ func testCorePath(t *testing.T) string {
 			return abs
 		}
 	}
-	t.Skip("sing-box binary not found; set HALO_SINGBOX")
+	t.Skip("Mihomo binary not found; set HALO_MIHOMO")
 	return ""
 }

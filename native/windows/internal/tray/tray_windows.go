@@ -55,10 +55,9 @@ const (
 	// wmApp is the first message id an application may claim. Everything the
 	// tray posts to itself lives above it so it cannot collide with a
 	// WM_* constant.
-	wmApp           = 0x8000
-	wmTrayCallback  = wmApp + 1
-	wmRefreshIcon   = wmApp + 2
-	wmTaskbarCreate = 0 // filled in at run time: RegisterWindowMessage("TaskbarCreated")
+	wmApp          = 0x8000
+	wmTrayCallback = wmApp + 1
+	wmRefreshIcon  = wmApp + 2
 
 	nimAdd    = 0
 	nimModify = 1
@@ -75,7 +74,6 @@ const (
 	mfPopup     = 0x00000010
 	mfSeparator = 0x00000800
 	mfChecked   = 0x00000008
-	mfDisabled  = 0x00000002
 	mfGrayed    = 0x00000001
 	mfDefault   = 0x00001000
 
@@ -83,7 +81,6 @@ const (
 	tpmTopAlign     = 0x0000
 	tpmRightButton  = 0x0002
 	tpmReturnCmd    = 0x0100
-	tpmNoNotify     = 0x0080
 	trayIconID      = 1
 	maxTooltipChars = 127
 )
@@ -150,7 +147,7 @@ type Options struct {
 	// because LoadImage(IMAGE_ICON, LR_LOADFROMFILE) is the only loader that
 	// reliably handles the multi-size ICO the build bakes in; the file is
 	// removed as soon as the handle exists.
-	Icon []byte
+	Icon    []byte
 	Tooltip string
 	// Menu is called every time the user right-clicks, so the menu is built
 	// from live state and can never show a stale tick mark.
@@ -177,8 +174,6 @@ var (
 	appliedIcon uintptr
 	// quitRequested records a Quit that arrived before the window existed.
 	quitRequested bool
-	running       bool
-	lastErr       error
 )
 
 type pendingUpdate struct {
@@ -238,18 +233,12 @@ func Run(options Options) error {
 	}
 	taskbarCreatedMsg = registerWindowMessage("TaskbarCreated")
 
-	if err := addIcon(options.Icon, options.Tooltip); err != nil {
-		// The icon is the whole point of this mode, but a missing tray must not
-		// take down a host that is already serving the proxy: report it and keep
-		// pumping so shutdown still works.
-		lastErr = err
-	}
+	iconErr := publishIcon(nimAdd, options.Icon, options.Tooltip, false)
 	mu.Lock()
-	running = true
 	earlyQuit := quitRequested
 	mu.Unlock()
 	if options.OnReady != nil {
-		options.OnReady(lastErr)
+		options.OnReady(iconErr)
 	}
 	if earlyQuit {
 		// Quit arrived before the window existed; honour it now instead of
@@ -306,26 +295,15 @@ func SetIconAndTooltip(icon []byte, tooltip string) {
 // reloading an .ico for a text update would be pure waste.
 func SetTooltip(tooltip string) {
 	mu.Lock()
-	pending = &pendingUpdate{tooltip: tooltip}
+	if pending == nil {
+		pending = &pendingUpdate{}
+	}
+	pending.tooltip = tooltip
 	h := hwnd
 	mu.Unlock()
 	if h != 0 {
 		procPostMessageW.Call(h, wmRefreshIcon, 0, 0)
 	}
-}
-
-// LastError returns the error that prevented the icon from appearing, if any.
-func LastError() error {
-	mu.Lock()
-	defer mu.Unlock()
-	return lastErr
-}
-
-// Running reports whether the message loop is active.
-func Running() bool {
-	mu.Lock()
-	defer mu.Unlock()
-	return running
 }
 
 func registerWindowMessage(name string) uintptr {
@@ -367,9 +345,6 @@ func wndProc(h, message, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmDestroy:
 		procPostQuitMessage.Call(0)
-		mu.Lock()
-		running = false
-		mu.Unlock()
 		return 0
 	default:
 		if taskbarCreatedMsg != 0 && message == taskbarCreatedMsg {
@@ -378,7 +353,7 @@ func wndProc(h, message, wParam, lParam uintptr) uintptr {
 			mu.Lock()
 			icon, tip := applied, appliedTip
 			mu.Unlock()
-			_ = addIcon(icon, tip)
+			_ = publishIcon(nimAdd, icon, tip, false)
 			return 0
 		}
 	}
@@ -492,7 +467,6 @@ func applyPending() {
 	mu.Lock()
 	if p.touchIcon {
 		applied = p.icon
-		appliedIcon = 0
 	}
 	icon := applied
 	reuse := !p.touchIcon && appliedIcon != 0
@@ -502,7 +476,7 @@ func applyPending() {
 	if reuse && tipSame {
 		return
 	}
-	_ = modifyIcon(icon, p.tooltip, reuse)
+	_ = publishIcon(nimModify, icon, p.tooltip, reuse)
 }
 
 func newNotifyIconData() notifyIconData {
@@ -515,51 +489,43 @@ func newNotifyIconData() notifyIconData {
 	return d
 }
 
-func addIcon(icon []byte, tooltip string) error {
+// Only the tray window thread owns and releases HICON handles.
+func publishIcon(action uintptr, icon []byte, tooltip string, reuse bool) error {
 	d := newNotifyIconData()
-	h, err := loadIcon(icon)
-	if err != nil {
-		return err
-	}
-	mu.Lock()
-	appliedIcon = h
-	mu.Unlock()
-	d.Icon = h
-	copyTip(&d, tooltip)
-	ok, _, callErr := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&d)))
-	if ok == 0 {
-		return fmt.Errorf("Shell_NotifyIcon(NIM_ADD): %w", callErr)
-	}
-	return nil
-}
-
-func modifyIcon(icon []byte, tooltip string, reuse bool) error {
-	d := newNotifyIconData()
-	if reuse {
-		mu.Lock()
-		d.Icon = appliedIcon
-		mu.Unlock()
-	} else {
+	d.Icon = appliedIcon
+	if !reuse {
 		h, err := loadIcon(icon)
 		if err != nil {
 			return err
 		}
-		mu.Lock()
-		appliedIcon = h
-		mu.Unlock()
 		d.Icon = h
 	}
 	copyTip(&d, tooltip)
-	ok, _, callErr := procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&d)))
+	ok, _, callErr := procShellNotifyIconW.Call(action, uintptr(unsafe.Pointer(&d)))
 	if ok == 0 {
-		return fmt.Errorf("Shell_NotifyIcon(NIM_MODIFY): %w", callErr)
+		if !reuse {
+			procDestroyIcon.Call(d.Icon)
+		}
+		return fmt.Errorf("Shell_NotifyIcon(%d): %w", action, callErr)
+	}
+	if !reuse {
+		releaseIcon()
+		appliedIcon = d.Icon
 	}
 	return nil
+}
+
+func releaseIcon() {
+	if appliedIcon != 0 {
+		procDestroyIcon.Call(appliedIcon)
+		appliedIcon = 0
+	}
 }
 
 func removeIcon() {
 	d := newNotifyIconData()
 	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&d)))
+	releaseIcon()
 }
 
 func copyTip(d *notifyIconData, tip string) {

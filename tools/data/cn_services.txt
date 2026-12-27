@@ -1,6 +1,6 @@
 # 中国大陆头部服务的域名后缀，供 gen_builtin_rulesets.py 生成 geosite-cn。
 #
-# 每行一个后缀，不含前导点；生成器会把它转成 sing-box 的 domain_suffix。
+# 每行一个后缀，不含前导点。生成器将其写入 Halo 内联规则的 domain_suffix 字段。
 # 只收录使用非 .cn 顶级域的入口：`cn` 本身已作为一条后缀写入，覆盖全部 .cn。
 # 国际版站点（tiktok.com、bilibili.tv、trip.com 等）不在此列：它们需要代理。
 

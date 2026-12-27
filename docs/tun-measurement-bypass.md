@@ -3,10 +3,7 @@
 本文评估“TUN 开启时，节点测速流量绕过 TUN”这个功能。它不涉及 TUN 本身是否
 需要——TUN 是必需功能，服务方案已启用。本文只讨论测速路径。
 
-当前状态：**已启用**（`internal/app/probe.go` 的 `probeTunBypassEnabled = true`）。
-TUN 开启时，测速内核与原始探测绑定物理源地址，DNS 经回环中继转 DoH 后从物理
-路径发出；不会把经 TUN 的结果当成节点结果。节点裸路径与 TUN 实际路径仍是两个
-不同口径，节点排名使用前者。
+TUN 开启时，临时 Mihomo 内核按网卡名称选择物理出口，原始 TCP 和 UDP 探测绑定物理 IPv4 地址。DNS 查询经本机中继转发至 DoH。无法建立独立测试路径时返回未测量状态。
 
 ## 1. 为什么需要
 
@@ -26,10 +23,7 @@ TUN 开启时，测速内核与原始探测绑定物理源地址，DNS 经回环
 1. **选择物理网卡**：`GetAdaptersAddresses` 枚举适配器，要求 up、非 loopback、
    非 tunnel、有全局 IPv4；优先有默认网关且 `Ipv4Metric` 最低的，排除快照中的
    TUN 适配器名（快照缺失时从 TUN 运行时配置读取名字）。
-2. **测试内核出站**：给每个可拨号的出站写入 `inet4_bind_address`，把
-   `route.auto_detect_interface` 置为 false。**不写 `bind_interface`**：真实 TUN
-   下该项会让 direct 出站超时，即使源地址已经正确；Windows 会按绑定的源地址
-   选择物理网卡。
+2. **测试内核出站**使用物理网卡名称。宿主通过 `bind_interface` 指定网卡，转换器写入 Mihomo 的 `interface-name`。
 3. **DNS**：用本地 UDP 中继替代测试配置的 DNS；中继把查询从绑定物理源地址的
    TCP 连接发往 `https://223.5.5.5/dns-query`，再以 DNS 报文返回。TUN 会拦截
    物理源地址的明文 UDP/53，DoH 走 443，节点域名与目标域名都不经过 TUN。
@@ -48,12 +42,8 @@ TUN 开启时，测速内核与原始探测绑定物理源地址，DNS 经回环
 
 ## 4. 代价
 
-- 约 350 行 Windows 专用代码（IP Helper 枚举、绑定、DNS 中继）与对应测试。
 - 多网卡/VPN/热切换场景需要选择策略：当前选“有默认网关且 metric 最低的非 TUN
   网卡”，多宿主或另一层 VPN 下可能选错；选错会失败或绕到另一条路径。
-- 测试内核必须支持 `inet4_bind_address`（已在 sing-box 1.14.4 上用 direct 出站
-  验证）。真实 TUN 下验证了延迟、下载与原始 TCP；VMess/Trojan/Hysteria2 等节点
-  协议的完整连接仍未端到端验证。
 - DNS 依赖 `223.5.5.5:443` 的 DoH 可达。该地址或 443 被阻断时，测速会失败而
   不是退回经 TUN 测量；明文 UDP/53 在真实 TUN 下不可用。
 
@@ -61,9 +51,9 @@ TUN 开启时，测速内核与原始探测绑定物理源地址，DNS 经回环
 
 - 测试配置改写：活动内核的入站、控制器与 `services` 不进入测试配置
   （`TestPrepareProbeDocumentDropsActiveCore`）。
-- 物理绑定字段、DNS 中继、`auto_detect_interface` 改写
-  （`TestPrepareProbeDocumentBindsEgress`）。
-- DNS 中继把查询从绑定 socket 转发（`TestDNSRelayForwardsThroughBoundSocket`）。
+- `TestPrepareProbeDocumentBindsEgress` 检查编译后的网卡名称及 DNS 服务器。
+- `TestDoHRelayForwardsFromBoundSocket` 用本地 HTTP 服务检查 DNS 报文往返和绑定地址。
+- `TestPhysicalResolverRequiresRelay` 检查缺少网卡或 DNS 中继时的拒绝路径。
 - 物理网卡发现（`TestDiscoverProbeEgressFindsAPhysicalPath`）。
 - 真实内核经物理网卡出站（opt-in）：
   `HALO_PROBE_EGRESS_NET=1 HALO_PROBE_EGRESS_EXCLUDE=clash-halo go test ./internal/app -run TestProbeConfigThroughPhysicalEgress -v`

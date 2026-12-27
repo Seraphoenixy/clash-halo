@@ -31,31 +31,13 @@ $hostExe = Join-Path $BuildDir 'halo-host.exe'
 $OutputEncoding = [System.Text.Encoding]::UTF8
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
-foreach ($f in @($uiExe, $hostExe, (Join-Path $BuildDir 'sing-box.exe'))) {
+foreach ($f in @($uiExe, $hostExe, (Join-Path $BuildDir 'mihomo.exe'))) {
   if (-not (Test-Path $f)) {
     throw "缺少 $f；请先执行 scripts/build-windows.ps1 组装运行目录"
   }
 }
 
-# Mirrors contract.PipeNameFor: filepath.Clean, backslashes to slashes, lower
-# case, FNV-1a 64 as unpadded hex. BigInteger is deliberate: PowerShell would
-# promote an overflowing uint64 multiplication to a double and silently produce
-# a different hash.
-function Get-PipeName([string]$Base) {
-  $s = ($Base -replace '\\', '/') -replace '/+', '/'
-  $s = $s.ToLowerInvariant().TrimEnd('/')
-  if ([string]::IsNullOrEmpty($s)) { return 'clash-halo-host-v1' }
-  $h = [System.Numerics.BigInteger]14695981039346656037
-  $prime = [System.Numerics.BigInteger]1099511628211
-  $mask = [System.Numerics.BigInteger]::Pow(2, 64) - 1
-  foreach ($b in [System.Text.Encoding]::UTF8.GetBytes($s)) {
-    $h = $h -bxor [System.Numerics.BigInteger]$b
-    $h = ($h * $prime) -band $mask
-  }
-  $hex = $h.ToString('x').TrimStart('0')
-  if ([string]::IsNullOrEmpty($hex)) { $hex = '0' }
-  return 'clash-halo-host-v1-' + $hex
-}
+. (Join-Path $PSScriptRoot 'pipe-name.ps1')
 
 function Get-Mine([string]$Name) {
   # The leading comma matters: a function that returns an empty array emits
@@ -91,6 +73,7 @@ if ((Get-Mine 'clash-halo.exe').Count -gt 0 -or (Get-Mine 'halo-host.exe').Count
   throw "$BuildDir 下已有进程在运行；请先结束它们再执行本检查"
 }
 
+$env:HALO_DATA_DIR = $dataDir
 $started = @()
 $failed = $false
 try {
@@ -113,7 +96,7 @@ try {
   if ($uiCount -ne 1 -or $hostCount -ne 1) { throw "静置后进程数变化：界面 $uiCount、后台 $hostCount（进程增殖回归）" }
 
   Write-Host "== 请求后台退出，确认宿主进程消失 =="
-  $pipeName = Get-PipeName $dataDir
+  $pipeName = Get-HaloPipeName $dataDir
   $reply = Invoke-Host 'host.shutdown'
   Write-Host $reply
   if (($reply | ConvertFrom-Json).ok -ne $true) { throw "host.shutdown 未被确认：$reply" }
@@ -141,7 +124,7 @@ try {
   foreach ($p in (Get-Mine 'halo-host.exe')) {
     Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
   }
-  foreach ($p in (Get-Mine 'sing-box.exe')) {
+  foreach ($p in (Get-Mine 'mihomo.exe')) {
     Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
   }
 }

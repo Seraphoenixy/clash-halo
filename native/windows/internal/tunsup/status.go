@@ -1,4 +1,4 @@
-// Package tunsup runs the elevated sing-box process that owns a TUN adapter.
+// Package tunsup runs the elevated Mihomo process that owns a TUN adapter.
 //
 // The TUN core is deliberately dumb: the LocalSystem service starts one fixed
 // core with one validated config, and the runner keeps it in a job object so
@@ -8,7 +8,7 @@
 // A Windows job object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE is the heart of
 // the no-orphan guarantee. If the service dies for any reason — including being
 // killed, which is the one case a cleanup handler cannot cover — the kernel
-// closes the job handle and terminates sing-box with it, so an elevated process
+// closes the job handle and terminates Mihomo with it, so an elevated process
 // can never outlive the request that created it.
 package tunsup
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +29,7 @@ func newTestApp(t *testing.T) *App {
 
 func request(t *testing.T, a *App, action string, params any) (any, *contract.ErrorObj) {
 	t.Helper()
-	raw, err := marshalJSON(params)
+	raw, err := json.Marshal(params)
 	if err != nil {
 		t.Fatalf("marshal params: %v", err)
 	}
@@ -529,7 +530,7 @@ func TestProbeTCPConnectsToTheNodesOwnPort(t *testing.T) {
 			c.Close()
 		}
 	}()
-	res := probeTCP(ln.Addr().String(), 2*time.Second, make(chan struct{}), nil)
+	res := probePort(metricTCP, ln.Addr().String(), 2*time.Second, make(chan struct{}), nil)
 	if !res.Ok {
 		t.Fatalf("open port must be reachable: %s %s", res.ErrorCode, res.ErrorMsg)
 	}
@@ -540,7 +541,7 @@ func TestProbeTCPConnectsToTheNodesOwnPort(t *testing.T) {
 	closed, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := closed.Addr().String()
 	closed.Close()
-	bad := probeTCP(addr, 2*time.Second, make(chan struct{}), nil)
+	bad := probePort(metricTCP, addr, 2*time.Second, make(chan struct{}), nil)
 	if bad.Ok {
 		t.Fatal("a closed port cannot be reported as reachable")
 	}

@@ -3,7 +3,7 @@
   Android 侧脚手架（未验证）。
 
   关键约束来自方案 §5：
-  - VPN Service 运行在独立 :vpn 进程，不初始化 FlutterEngine；
+  - VPN Service 运行在独立 :vpn 进程，不初始化 WebView；
   - 不导出，只能由本应用绑定；
   - 前台服务类型必须是 specialUse/… 中真实需要的一种，此处按 VPN 代理声明。
 -->
@@ -11,9 +11,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- libbox 初始化网络监控（PlatformInterface.getInterfaces /
-         notifyDefaultInterface）需要读默认网络；缺它时内核启动报
-         "Neither user ... has android.permission.ACCESS_NETWORK_STATE"。 -->
+    <!-- VPN 网络状态权限 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />

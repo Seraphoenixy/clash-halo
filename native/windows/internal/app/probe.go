@@ -11,19 +11,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"clash-halo/native/windows/internal/core"
 	"clash-halo/native/windows/internal/state"
 	"clash-halo/native/windows/internal/tunconfig"
 )
-
-func marshalJSON(v any) ([]byte, error) { return json.Marshal(v) }
 
 // ProbeResult is one endpoint's measurement. The UI needs the raw numbers and
 // the failure reason; it does the ranking so the host stays free of display
@@ -75,15 +71,6 @@ const (
 	speedTimeout = 25 * time.Second
 )
 
-// probeTunBypassEnabled gates binding measurement traffic to the physical
-// adapter while TUN owns the default route.
-//
-// It is enabled: with TUN active, unbound test traffic would run through the
-// current node and a dead node could look reachable. The variable stays
-// writable so tests can exercise the refusal path of a build that disables it.
-// See docs/tun-measurement-bypass.md.
-var probeTunBypassEnabled = true
-
 // SpeedMetric names, mirroring the client's SpeedMetric wire values.
 const (
 	// metricTCP is reachability of the node's own port: a bare handshake to
@@ -96,20 +83,9 @@ const (
 	// different question from metricTCP and a node can pass one and fail the
 	// other, so the two are reported separately rather than averaged.
 	metricUDP = "udp"
+	// Only the batch uses this name. Every recorded result is TCP or UDP.
+	metricReachability = "reachability"
 )
-
-// udpProbeTarget is a datagram service that answers a tiny fixed query. Plain
-// DNS over UDP: one query, one reply, no TLS, so the round trip measures the
-// path and not a handshake.
-const (
-	udpProbeTarget  = "1.1.1.1:53"
-	udpProbeQueryID = 0x4841 // 'HA'
-)
-
-// notApplicable is not a failure: a UDP-only node (Hysteria2, TUIC,
-// WireGuard) has no TCP listener to connect to, so reporting "unreachable"
-// for its TCP probe would slander a node that is working perfectly.
-const codeNotApplicable = "not_applicable"
 
 // codeUDPUnconfirmed is UDP's equivalent of "I could not tell".
 //
@@ -135,6 +111,18 @@ func probeWorkers(metric string, requested int) int {
 		return maxConcurrency
 	}
 	return requested
+}
+
+// A mixed batch carries an empty config for a direct TCP handshake and
+// a disposable core document for a UDP transport.
+func (p speedParams) resultMetric(metric string, index int) string {
+	if metric != metricReachability {
+		return metric
+	}
+	if index < len(p.Configs) && p.Configs[index] != "" {
+		return metricUDP
+	}
+	return metricTCP
 }
 
 // runProbes measures each endpoint concurrently with a bounded worker pool.
@@ -184,12 +172,6 @@ func (a *App) runProbes(p speedParams, cancel chan struct{}) []ProbeResult {
 	// intercept sockets), but the probe core still gets its own config.
 	var egress *probeEgress
 	if a.Store != nil && a.Store.Snapshot().TunState == state.TunEnabled {
-		if !probeTunBypassEnabled {
-			// Measuring through the tunnel would report the active node as if
-			// it were the node under test. Refuse until the bypass is enabled.
-			return fillProbeFailure(p, metric, "tun_bypass_disabled",
-				"TUN 已开启；测速绕过 TUN 的功能尚未启用，本次未测量")
-		}
 		exclude := a.Store.Snapshot().TunAdapter
 		if exclude == "" {
 			// The snapshot can lag the actual adapter name while the tunnel
@@ -205,7 +187,7 @@ func (a *App) runProbes(p speedParams, cancel chan struct{}) []ProbeResult {
 			return fillProbeFailure(p, metric, "probe_isolation",
 				"TUN 已启用，但无法确定物理网卡，测试未执行："+err.Error())
 		}
-		relay, err := startDoHRelay(e)
+		relay, err := startDoHRelay(e, probeDoHURL)
 		if err != nil {
 			return fillProbeFailure(p, metric, "probe_isolation",
 				"TUN 已启用，但无法建立直连 DNS，测试未执行："+err.Error())
@@ -236,8 +218,11 @@ func (a *App) runProbes(p speedParams, cancel chan struct{}) []ProbeResult {
 					nodeID = p.NodeIDs[j.index]
 				}
 				var r ProbeResult
+				kind := p.resultMetric(metric, j.index)
 				switch {
-				case metric == metricUDP && len(p.Configs) > j.index:
+				case metric == metricReachability && kind == metricTCP:
+					r = probePort(metricTCP, j.endpoint, timeout, cancel, egress)
+				case kind == metricUDP && len(p.Configs) > j.index:
 					// The real thing: run the node's own core and fetch a 204
 					// through it. For an HTTP/3 Naive or a Hysteria2 node that
 					// core speaks QUIC, so this round trip *is* the UDP test,
@@ -254,7 +239,7 @@ func (a *App) runProbes(p speedParams, cancel chan struct{}) []ProbeResult {
 					// No config to run, so only the bare port check is left; on
 					// its own it reports that silence proves nothing rather
 					// than inventing a verdict.
-					r = probeUDP(j.endpoint, timeout, cancel, egress)
+					r = probePort(metricUDP, j.endpoint, timeout, cancel, egress)
 				case len(p.Configs) > j.index:
 					r = a.probeConfig(p.Configs[j.index], url_, timeout, bodyLimit, metric, cancel, egress)
 				case metric == metricTCP:
@@ -263,7 +248,7 @@ func (a *App) runProbes(p speedParams, cancel chan struct{}) []ProbeResult {
 					// node address is not: the old code sent an HTTP request at
 					// server:443 and reported the resulting nonsense as
 					// reachability.
-					r = probeTCP(j.endpoint, timeout, cancel, egress)
+					r = probePort(metricTCP, j.endpoint, timeout, cancel, egress)
 				default:
 					// A bare endpoint is treated as an HTTP proxy by this
 					// branch. It must never be the app's own entry point: that
@@ -280,7 +265,7 @@ func (a *App) runProbes(p speedParams, cancel chan struct{}) []ProbeResult {
 				}
 				r.NodeID = nodeID
 				r.Endpoint = j.endpoint
-				r.Metric = metric
+				r.Metric = kind
 				results[j.index] = r
 				progressMu.Lock()
 				completed++
@@ -309,7 +294,7 @@ func (a *App) runProbes(p speedParams, cancel chan struct{}) []ProbeResult {
 				if results[k].Endpoint == "" {
 					results[k] = ProbeResult{
 						Endpoint:  p.Endpoints[k],
-						Metric:    metric,
+						Metric:    p.resultMetric(metric, k),
 						ErrorCode: "canceled",
 						ErrorMsg:  "任务已取消",
 					}
@@ -353,7 +338,7 @@ func fillProbeFailure(p speedParams, metric, code, message string) []ProbeResult
 	for i := range results {
 		results[i] = ProbeResult{
 			Endpoint:  p.Endpoints[i],
-			Metric:    metric,
+			Metric:    p.resultMetric(metric, i),
 			ErrorCode: code,
 			ErrorMsg:  message,
 		}
@@ -429,15 +414,13 @@ func (a *App) probeConfig(document, target string, timeout time.Duration, bodyLi
 		return fail(err)
 	}
 	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "config.json")
-	if err = os.WriteFile(path, prepared, 0600); err != nil {
-		return fail(err)
-	}
 	ctx, stop := probeContext(timeout+5*time.Second, cancel)
 	defer stop()
 	// The disposable core validates its config when it starts.
-	cmd := exec.CommandContext(ctx, a.Paths.Core, "run", "-c", path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd, err := core.Command(ctx, a.Paths.Core, dir, prepared, false)
+	if err != nil {
+		return fail(err)
+	}
 	if err = cmd.Start(); err != nil {
 		return fail(err)
 	}
@@ -504,7 +487,7 @@ func prepareProbeDocument(document string, port int, user, password string, egre
 		return nil, err
 	}
 	if egress != nil {
-		if err := applyProbeEgress(config, egress, egress.DNSListen); err != nil {
+		if err := applyProbeEgress(config, egress); err != nil {
 			return nil, err
 		}
 	}
@@ -655,14 +638,9 @@ func probeOne(endpoint, target string, timeout time.Duration, bodyLimit int64, m
 	return res
 }
 
-// probeTCP measures whether the node's own port accepts a TCP connection.
-//
-// This is deliberately the cheapest probe in the app: no core is started, no
-// configuration is parsed and no traffic crosses the proxy. It answers "is
-// anything listening at server:port", which is the question worth asking
-// before spending seconds on a login attempt.
-func probeTCP(endpoint string, timeout time.Duration, cancel chan struct{}, egress *probeEgress) ProbeResult {
-	res := ProbeResult{Endpoint: endpoint, Metric: metricTCP}
+func probePort(metric, endpoint string, timeout time.Duration, cancel chan struct{}, egress *probeEgress) ProbeResult {
+	res := ProbeResult{Endpoint: endpoint, Metric: metric}
+	timeout = min(timeout, defaultProbeTimeout)
 	select {
 	case <-cancel:
 		res.ErrorCode = "canceled"
@@ -670,14 +648,11 @@ func probeTCP(endpoint string, timeout time.Duration, cancel chan struct{}, egre
 		return res
 	default:
 	}
-	if timeout > defaultProbeTimeout {
-		timeout = defaultProbeTimeout
-	}
 	ctx, stop := probeContext(timeout, cancel)
 	defer stop()
-	dialEndpoint := endpoint
+	dialEndpoint := res.Endpoint
 	if egress != nil {
-		host, port, err := net.SplitHostPort(endpoint)
+		host, port, err := net.SplitHostPort(res.Endpoint)
 		if err != nil {
 			res.ErrorCode = "bad_endpoint"
 			res.ErrorMsg = err.Error()
@@ -691,6 +666,19 @@ func probeTCP(endpoint string, timeout time.Duration, cancel chan struct{}, egre
 		}
 		dialEndpoint = net.JoinHostPort(ip.String(), port)
 	}
+	if metric == metricTCP {
+		return probeTCP(ctx, res, dialEndpoint, timeout, egress)
+	}
+	return probeUDP(ctx, res, dialEndpoint, timeout, egress)
+}
+
+// probeTCP measures whether the node's own port accepts a TCP connection.
+//
+// This is deliberately the cheapest probe in the app: no core is started, no
+// configuration is parsed and no traffic crosses the proxy. It answers "is
+// anything listening at server:port", which is the question worth asking
+// before spending seconds on a login attempt.
+func probeTCP(ctx context.Context, res ProbeResult, dialEndpoint string, timeout time.Duration, egress *probeEgress) ProbeResult {
 	started := time.Now()
 	dialer := &net.Dialer{}
 	if egress != nil {
@@ -721,54 +709,14 @@ func probeTCP(endpoint string, timeout time.Duration, cancel chan struct{}, egre
 // transport: is the address:port this node listens on answering datagrams?
 // That is what decides whether an HTTP/3 or Hysteria2 node is reachable at
 // all, and it needs no configuration and no core.
-func probeUDP(endpoint string, timeout time.Duration, cancel chan struct{}, egress *probeEgress) ProbeResult {
-	res := ProbeResult{Endpoint: endpoint, Metric: metricUDP}
-	select {
-	case <-cancel:
-		res.ErrorCode = "canceled"
-		res.ErrorMsg = "任务已取消"
+func probeUDP(ctx context.Context, res ProbeResult, dialEndpoint string, timeout time.Duration, egress *probeEgress) ProbeResult {
+	addr, err := net.ResolveUDPAddr("udp", dialEndpoint)
+	if err != nil {
+		res.ErrorCode = "bad_endpoint"
+		res.ErrorMsg = err.Error()
 		return res
-	default:
 	}
-	if timeout > defaultProbeTimeout {
-		timeout = defaultProbeTimeout
-	}
-	ctx, stop := probeContext(timeout, cancel)
-	defer stop()
-
-	var addr *net.UDPAddr
-	if egress != nil {
-		host, portText, err := net.SplitHostPort(endpoint)
-		if err != nil {
-			res.ErrorCode = "bad_endpoint"
-			res.ErrorMsg = err.Error()
-			return res
-		}
-		ip, err := egress.resolve(ctx, host)
-		if err != nil {
-			res.ErrorCode = "dns"
-			res.ErrorMsg = "解析节点地址失败：" + err.Error()
-			return res
-		}
-		port, err := strconv.Atoi(portText)
-		if err != nil {
-			res.ErrorCode = "bad_endpoint"
-			res.ErrorMsg = err.Error()
-			return res
-		}
-		addr = &net.UDPAddr{IP: ip, Port: port}
-	} else {
-		var err error
-		addr, err = net.ResolveUDPAddr("udp", endpoint)
-		if err != nil {
-			res.ErrorCode = "bad_endpoint"
-			res.ErrorMsg = err.Error()
-			return res
-		}
-	}
-
 	var conn *net.UDPConn
-	var err error
 	if egress != nil {
 		conn, err = egress.udpListen()
 	} else {

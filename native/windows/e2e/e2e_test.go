@@ -28,13 +28,13 @@ import (
 	"clash-halo/native/windows/internal/contract"
 )
 
-// singboxPath locates the bundled core.
-func singboxPath(t *testing.T) string {
+// corePath locates the bundled core.
+func corePath(t *testing.T) string {
 	t.Helper()
 	for _, c := range []string{
-		os.Getenv("HALO_SINGBOX"),
-		filepath.Join("..", "..", "..", "prototype", "bin", "sing-box.exe"),
-		filepath.Join("..", "..", "..", ".tmp", "sing-box.exe"),
+		os.Getenv("HALO_MIHOMO"),
+		filepath.Join("..", "..", "..", "prototype", "bin", "mihomo.exe"),
+		filepath.Join("..", "..", "..", ".tmp", "mihomo.exe"),
 	} {
 		if c == "" {
 			continue
@@ -44,7 +44,7 @@ func singboxPath(t *testing.T) string {
 			return abs
 		}
 	}
-	t.Skip("sing-box binary not found; set HALO_SINGBOX")
+	t.Skip("Mihomo binary not found; set HALO_MIHOMO")
 	return ""
 }
 
@@ -155,7 +155,7 @@ func (p *pipeClient) snapshot(t *testing.T) map[string]any {
 
 func TestHostEndToEnd(t *testing.T) {
 	stage := t.TempDir()
-	core := singboxPath(t)
+	core := corePath(t)
 	// Stage the core next to the host exactly as the installer does.
 	coreBytes, err := os.ReadFile(core)
 	if err != nil {
@@ -336,7 +336,7 @@ func TestHostEndToEnd(t *testing.T) {
 // the core and the pipe.
 func TestSecondInstanceHandsOff(t *testing.T) {
 	stage := t.TempDir()
-	core := singboxPath(t)
+	core := corePath(t)
 	coreBytes, _ := os.ReadFile(core)
 	_ = os.WriteFile(filepath.Join(stage, contract.CoreExecutable), coreBytes, 0o700)
 	hostExe := hostBinary(t, stage)
@@ -395,16 +395,16 @@ func TestHostRefusesWithoutCore(t *testing.T) {
 	hostExe := hostBinary(t, stage)
 	cmd := exec.Command(hostExe, "--no-tray", "--dir", filepath.Join(stage, "data"))
 	cmd.Dir = stage
-	// Scrub HALO_SINGBOX: the harness sets it for the tests that *do* need a
+	// Scrub HALO_MIHOMO: the harness sets it for the tests that *do* need a
 	// core, and inheriting it here would defeat the scenario under test and
 	// leave CombinedOutput blocked on a host that is legitimately running.
-	cmd.Env = envWithout("HALO_SINGBOX")
+	cmd.Env = envWithout("HALO_MIHOMO")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		_ = cmd.Process.Kill()
 		t.Fatal("host started without a core binary")
 	}
-	if !strings.Contains(string(out), "sing-box") {
+	if !strings.Contains(string(out), "Mihomo") {
 		t.Fatalf("error should name the missing core: %s", out)
 	}
 }
@@ -424,7 +424,7 @@ func TestHostRefusesWithoutCore(t *testing.T) {
 // lock it still holds is what caused the storm.
 func TestTrayHostExitsOnShutdown(t *testing.T) {
 	stage := t.TempDir()
-	core := singboxPath(t)
+	core := corePath(t)
 	coreBytes, _ := os.ReadFile(core)
 	_ = os.WriteFile(filepath.Join(stage, contract.CoreExecutable), coreBytes, 0o700)
 	hostExe := hostBinary(t, stage)
@@ -507,7 +507,7 @@ func TestTrayHostExitsOnShutdown(t *testing.T) {
 // validation.
 func TestStatusCLIReportsNotRunning(t *testing.T) {
 	stage := t.TempDir()
-	core := singboxPath(t)
+	core := corePath(t)
 	coreBytes, _ := os.ReadFile(core)
 	_ = os.WriteFile(filepath.Join(stage, contract.CoreExecutable), coreBytes, 0o700)
 	hostExe := hostBinary(t, stage)

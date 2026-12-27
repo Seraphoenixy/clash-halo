@@ -56,9 +56,13 @@ func (m *Manager) Read() (State, error) {
 	st := State{}
 	if v, _, err := k.GetIntegerValue(valEnable); err == nil {
 		st.Enable = v != 0
+	} else if !errors.Is(err, registry.ErrNotExist) {
+		return State{}, fmt.Errorf("无法读取 ProxyEnable: %w", err)
 	}
 	if s, _, err := k.GetStringValue(valServer); err == nil {
 		st.Server = s
+	} else if !errors.Is(err, registry.ErrNotExist) {
+		return State{}, fmt.Errorf("无法读取 ProxyServer: %w", err)
 	}
 	if s, _, err := k.GetStringValue(valBypass); err == nil {
 		st.Bypass = s

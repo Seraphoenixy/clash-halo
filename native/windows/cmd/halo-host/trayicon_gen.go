@@ -2,14 +2,9 @@
 
 package main
 
-import (
-	"clash-halo/native/windows/internal/state"
-	"clash-halo/native/windows/internal/tray"
-)
-
 // Tray icons, keyed by the proxy state they represent. Each value is the bytes
-// of a real .ico file: systray writes them to a temp file and loads that with
-// LoadImage(IMAGE_ICON, LR_LOADFROMFILE), which does not accept PNG.
+// of a real .ico file: the tray package writes them to a temp file and loads
+// that with LoadImage(IMAGE_ICON, LR_LOADFROMFILE), which does not accept PNG.
 var (
 	// idle: nothing is proxying.
 	trayIconIdle = []byte{
@@ -2399,9 +2394,10 @@ var (
 		0xe4, 0x0b, 0xdc, 0xd9, 0xee, 0xde, 0x7c, 0xef, 0x25, 0x3b, 0xfb, 0xf8,
 		0x3c, 0xb5, 0xba, 0xe3, 0x01, 0x08, 0x9f, 0x5f, 0x48, 0xa5, 0x41, 0x65,
 		0x81, 0xff, 0x0f, 0x39, 0x41, 0xc4, 0x81, 0x25, 0x30, 0x15, 0x30, 0x00,
-		0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,	}
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
 
-	// system proxy or core running: traffic is being proxied.
+	// active: the system proxy is configured and the listener is ready.
 	trayIconActive = []byte{
 		0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x10, 0x10, 0x00, 0x00, 0x01, 0x00,
 		0x20, 0x00, 0x02, 0x03, 0x00, 0x00, 0x66, 0x00, 0x00, 0x00, 0x18, 0x18,
@@ -4707,7 +4703,8 @@ var (
 		0x75, 0x7b, 0x8f, 0x70, 0x3c, 0xb5, 0xba, 0xd3, 0x74, 0xa2, 0x81, 0x3b,
 		0xcc, 0x0a, 0x4f, 0x79, 0x88, 0xff, 0x0f, 0x1c, 0x51, 0xcf, 0x5a, 0xcc,
 		0x7e, 0xe3, 0xe4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-		0x42, 0x60, 0x82,	}
+		0x42, 0x60, 0x82,
+	}
 
 	// TUN mode: a kernel-level tunnel owns the routes.
 	trayIconTun = []byte{
@@ -7079,69 +7076,6 @@ var (
 		0xed, 0xf6, 0x99, 0x7b, 0xfb, 0x79, 0x3d, 0x77, 0x77, 0x07, 0xb0, 0xc3,
 		0xe7, 0x25, 0x52, 0x69, 0x50, 0x59, 0xe0, 0xff, 0x03, 0x9c, 0x35, 0x2b,
 		0xe0, 0x3a, 0xc2, 0xde, 0x32, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
-		0x44, 0xae, 0x42, 0x60, 0x82,	}
+		0x44, 0xae, 0x42, 0x60, 0x82,
+	}
 )
-
-// trayIcon picks the icon for the given runtime state.
-//
-// The icon answers one question — "is this machine's traffic being proxied?" —
-// so only the two states that actually take traffic over recolour it. A running
-// core is *not* enough: the core is started by the UI whether or not the user
-// ever flipped the system proxy switch, and colouring the tray green for a core
-// nobody is routing through claims something the app is not doing.
-//
-// Order matters: TUN wins over the system proxy because both can be on, and TUN
-// is the stronger claim about where traffic goes.
-func trayIcon(s state.Snapshot) []byte {
-	if s.TunState == state.TunEnabled {
-		return trayIconTun
-	}
-	if s.SystemProxy.Enabled {
-		return trayIconActive
-	}
-	return trayIconIdle
-}
-
-// applyTrayIcon pushes the icon matching |s| to the notification area.
-//
-// The icon is only reloaded when the variant actually changes between
-// idle / active / tun: loading an .ico costs a temp file and a LoadImage call,
-// and a snapshot stream that fires on every log byte would otherwise do it
-// continuously. The tooltip is refreshed alongside it because both answer the
-// same question ("is it on, and through what?").
-var trayIconApplied string
-
-// The return value says whether the variant changed, so the caller can log the
-// transition once instead of on every snapshot (which would bury the log the
-// tray itself needs to be diagnosable).
-func applyTrayIcon(s state.Snapshot) bool {
-	key := trayIconKey(s)
-	if key == trayIconApplied {
-		tray.SetTooltip(trayTooltip(s))
-		return false
-	}
-	trayIconApplied = key
-	tray.SetIconAndTooltip(trayIcon(s), trayTooltip(s))
-	return true
-}
-
-// trayIconAppliedKey reports which variant is currently in the notification
-// area, for the host log. "none" means nothing has been applied yet.
-func trayIconAppliedKey() string {
-	if trayIconApplied == "" {
-		return "none"
-	}
-	return trayIconApplied
-}
-
-// trayIconKey names the variant trayIcon would pick.
-func trayIconKey(s state.Snapshot) string {
-	switch {
-	case s.TunState == state.TunEnabled:
-		return "tun"
-	case s.SystemProxy.Enabled:
-		return "active"
-	default:
-		return "idle"
-	}
-}

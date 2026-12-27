@@ -6,7 +6,7 @@ package tunsup
 //
 // The per-run elevated helper was retired, but these predicates were written
 // for it and are still the rules the service depends on: readiness means "the
-// adapter exists", stopping means CTRL_BREAK so sing-box removes its routes,
+// adapter exists", stopping means CTRL_BREAK so Mihomo removes its routes,
 // and liveness must distinguish "gone" from "cannot be inspected" because a
 // LocalSystem core denies an unelevated caller.
 
@@ -23,9 +23,8 @@ import (
 const maxCoreLogBytes = 8 << 20
 
 var (
-	errAdapterConflict = errors.New("TUN adapter registration conflict")
-	attachConsole      = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
-	freeConsole        = windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole")
+	attachConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
+	freeConsole   = windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole")
 )
 
 // IsAdapterConflict recognises Wintun failures that can be retried with a
@@ -35,7 +34,7 @@ var (
 // problem, and "open existing adapter" alone can be a healthy reuse.
 func IsAdapterConflict(output string) bool {
 	// Windows can also reject the existing device instance with
-	// CR_INVALID_DEVNODE. sing-box reports ERROR_FILE_NOT_FOUND from TUN setup.
+	// CR_INVALID_DEVNODE. Mihomo reports ERROR_FILE_NOT_FOUND from TUN setup.
 	if strings.Contains(output, "configure tun interface: The system cannot find the file specified.") {
 		return true
 	}
@@ -45,7 +44,7 @@ func IsAdapterConflict(output string) bool {
 
 // InterruptCore asks a core process to exit cleanly.
 //
-// CTRL_BREAK makes sing-box remove the routes and the adapter it created, which
+// CTRL_BREAK makes Mihomo remove the routes and the adapter it created, which
 // terminating it outright cannot guarantee.
 func InterruptCore(pid uint32) { interruptCore(pid) }
 
@@ -173,7 +172,7 @@ func TailText(path string, n int, start int64) string {
 		return ""
 	}
 	text := strings.TrimSpace(string(buf))
-	// Strip ANSI colour codes: sing-box colours its FATAL lines, and raw escape
+	// Strip ANSI colour codes: Mihomo colours its FATAL lines, and raw escape
 	// sequences would show up as garbage in the UI.
 	text = StripANSI(text)
 	return strings.Join(strings.Fields(text), " ")

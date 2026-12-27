@@ -1,6 +1,6 @@
-// Package core supervises the bundled sing-box process.
+// Package core supervises the bundled Mihomo process.
 //
-// The host, not the UI, owns the core: closing the Flutter window must not
+// The host, not the UI, owns the core: closing the Tauri window must not
 // interrupt the proxy. Restarts are bounded with exponential backoff so a
 // broken config cannot spin the CPU forever.
 package core
@@ -24,17 +24,15 @@ import (
 type Supervisor struct {
 	mu         sync.Mutex
 	cmd        *exec.Cmd
-	restarts   int
 	lastExit   string
 	path       string
 	configDir  string
 	log        *logs.Rotating
-	coreLog    io.Closer
 	startedAt  time.Time
-	onExit     func(restarts int, lastExit string)
+	onExit     func(pid int, lastExit string)
 	backoff    time.Duration
 	maxBackoff time.Duration
-	// Bounded restart budget within a rolling window; exceeding it leaves the
+	// Bounded restart budget within a fixed window; exceeding it leaves the
 	// core stopped and an error surfaced to the UI rather than trying forever.
 	windowStart  time.Time
 	windowCount  int
@@ -58,7 +56,7 @@ type Options struct {
 	CorePath  string
 	ConfigDir string
 	Log       *logs.Rotating
-	OnExit    func(restarts int, lastExit string)
+	OnExit    func(pid int, lastExit string)
 }
 
 // New creates a supervisor. It does not start anything.
@@ -89,13 +87,6 @@ func (s *Supervisor) Pid() int {
 // Running reports whether a live process is tracked.
 func (s *Supervisor) Running() bool { return s.Pid() != 0 }
 
-// RestartCount reports how many times the core has been restarted.
-func (s *Supervisor) RestartCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.restarts
-}
-
 // LastExit reports the most recent exit reason.
 func (s *Supervisor) LastExit() string {
 	s.mu.Lock()
@@ -109,7 +100,7 @@ var ErrAlreadyRunning = errors.New("core already running")
 // ErrNotRunning is returned when Stop has nothing to stop.
 var ErrNotRunning = errors.New("core not running")
 
-// Start launches `sing-box run -c <config>`. It returns once the process is
+// Start launches `mihomo -d <home> -f -`. It returns once the process is
 // spawned; readiness is proven separately by the caller's health check.
 func (s *Supervisor) Start(configPath string) (int, error) {
 	// A previous child that is already exiting must not turn this start into
@@ -129,8 +120,10 @@ func (s *Supervisor) Start(configPath string) (int, error) {
 	if _, err := os.Stat(configPath); err != nil {
 		return 0, fmt.Errorf("找不到配置文件: %w", err)
 	}
-	cmd := exec.Command(s.path, "run", "-c", configPath, "--disable-color")
-	cmd.Dir = s.configDir
+	cmd, err := RunFile(s.path, s.configDir, configPath)
+	if err != nil {
+		return 0, err
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true,
 		// A new process group keeps core shutdown independent of the host's
 		// console, so stopping the host cannot orphan the core child tree.
@@ -239,7 +232,7 @@ func (s *Supervisor) wait(cmd *exec.Cmd, coreLog io.Closer, done chan struct{}, 
 	} else {
 		s.lastExit = "exit 0"
 	}
-	restarts := s.restarts
+	reason := s.lastExit
 	onExit := s.onExit
 	uptime := time.Since(s.startedAt)
 	s.mu.Unlock()
@@ -251,12 +244,12 @@ func (s *Supervisor) wait(cmd *exec.Cmd, coreLog io.Closer, done chan struct{}, 
 	// non-zero exit code, so logging the raw error made every normal shutdown
 	// look like a crash in the host log.
 	if unexpected {
-		s.log.Writef("[host] core exited after %s: %s", uptime.Round(time.Second), s.lastExit)
+		s.log.Writef("[host] core exited after %s: %s", uptime.Round(time.Second), reason)
 	} else {
 		s.log.Writef("[host] core stopped after %s", uptime.Round(time.Second))
 	}
 	if unexpected && onExit != nil {
-		onExit(restarts, s.lastExit)
+		onExit(cmd.Process.Pid, reason)
 	}
 }
 
@@ -307,18 +300,19 @@ func (s *Supervisor) Stop() error {
 }
 
 // NextBackoff records an unexpected exit and reports how long to wait before
-// a restart, or ok=false when the rolling budget is exhausted.
+// a restart, or ok=false when the current budget is exhausted.
 func (s *Supervisor) NextBackoff(now time.Time) (time.Duration, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.windowStart.IsZero() || now.Sub(s.windowStart) > s.window {
+	if s.windowStart.IsZero() || now.Sub(s.windowStart) >= s.window {
 		s.windowStart = now
 		s.windowCount = 0
+		s.backoff = 500 * time.Millisecond
 	}
 	s.windowCount++
 	if s.windowCount > s.maxPerWindow {
-		s.lastExit = fmt.Sprintf("核心在 %s 内失败 %d 次，已停止自动重启",
-			s.window.Round(time.Minute), s.windowCount)
+		s.lastExit = fmt.Sprintf("内核在 %d 分钟内已达到 %d 次重试上限，停止自动重启",
+			int(s.window.Minutes()), s.maxPerWindow)
 		return 0, false
 	}
 	d := s.backoff
@@ -327,7 +321,6 @@ func (s *Supervisor) NextBackoff(now time.Time) (time.Duration, bool) {
 	if s.backoff > s.maxBackoff {
 		s.backoff = s.maxBackoff
 	}
-	s.restarts++
 	return d, true
 }
 

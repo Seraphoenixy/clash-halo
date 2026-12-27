@@ -1,11 +1,11 @@
 # Clicks a point given in *logical* client coordinates.
 #
 # The screenshot pipeline works in physical pixels (PrintWindow output) while the
-# Flutter layout uses logical pixels, and at 200% scaling those differ by a factor
+# Tauri layout uses logical pixels, and at 200% scaling those differ by a factor
 # of two. Passing logical values here and scaling by the real DPI is what keeps
 # the click where it was intended.
 #
-# Coordinates are relative to the **client area**, matching what Flutter lays out
+# Coordinates are relative to the **client area**, matching what Tauri lays out
 # and what `capture-window.ps1` photographs. Do not add the title bar back in:
 # GetWindowRect already starts at the frame, so anchoring to it pushed every click
 # 29 logical px down (measured: client origin 13,58 at 192 DPI) — aiming at 订阅
@@ -52,7 +52,7 @@ $hwnd = $proc.MainWindowHandle
 Start-Sleep -Milliseconds 600
 
 # Anchor at the *client* origin, not the window rect: the frame's title bar is
-# part of GetWindowRect but not of the Flutter view.
+# part of GetWindowRect but not of the Tauri view.
 $origin = New-Object HaloClick+POINT
 [void][HaloClick]::ClientToScreen($hwnd, [ref]$origin)
 

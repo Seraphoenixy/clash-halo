@@ -1,11 +1,14 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +18,9 @@ import (
 	"time"
 
 	"clash-halo/native/windows/internal/contract"
+	"clash-halo/native/windows/internal/sysproxy"
+	"clash-halo/native/windows/internal/tunconfig"
+	"clash-halo/native/windows/internal/tunservice"
 
 	"golang.org/x/sys/windows"
 )
@@ -26,8 +32,11 @@ import (
 func processExited(pid int) (bool, error) {
 	const stillActive = 259
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return true, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	defer windows.CloseHandle(h)
 	var code uint32
@@ -36,21 +45,6 @@ func processExited(pid int) (bool, error) {
 	}
 	return code != stillActive, nil
 }
-
-// This file holds the one verification that cannot run unattended.
-//
-// Proving that TUN really captures traffic needs an administrator token, which
-// means a real UAC prompt that a human has to see and accept. It is gated behind
-// HALO_TUN_E2E=1 and skipped by default rather than being weakened into a test
-// that passes without proving anything. The reasoning is the same one the plan
-// applies to every platform claim: an unverified capability stays labelled
-// unverified instead of being inferred from the code.
-//
-// Run it deliberately:
-//
-//	HALO_TUN_E2E=1 HALO_SINGBOX=<path> go test ./e2e/ -run TunEndToEnd -v -timeout 10m
-//
-// and click "Yes" on the UAC prompt when it appears.
 
 // tunServiceBinary builds halo-tun-service.exe into the stage.
 func tunServiceBinary(t *testing.T, stage string) string {
@@ -72,7 +66,7 @@ func tunServiceBinary(t *testing.T, stage string) string {
 // the 82 MB binary from being duplicated when the volume allows it.
 func stageCore(t *testing.T, core, stage string) string {
 	t.Helper()
-	dst := filepath.Join(stage, "sing-box.exe")
+	dst := filepath.Join(stage, "mihomo.exe")
 	if err := os.Link(core, dst); err == nil {
 		return dst
 	}
@@ -138,7 +132,7 @@ func (p *pipeClient) callSlow(t *testing.T, action string, params any, timeout t
 
 func psOutput(t *testing.T, script string) string {
 	t.Helper()
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("powershell: %v\n%s", err, out)
@@ -153,10 +147,25 @@ func adapterUp(t *testing.T, name string) string {
 			"if ($a) { \"$($a.Status)|$($a.InterfaceDescription)\" } else { '' }", name))
 }
 
-func adapterAddresses(t *testing.T, name string) string {
-	return psOutput(t, fmt.Sprintf(
-		"(Get-NetIPAddress -InterfaceAlias '%s' -AddressFamily IPv4 -ErrorAction SilentlyContinue | "+
-			"Select-Object -ExpandProperty IPAddress) -join ','", name))
+func adapterSource(t *testing.T, name string) string {
+	t.Helper()
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := netip.MustParsePrefix(tunconfig.DefaultOptions().Address)
+	for _, addr := range addrs {
+		if p, err := netip.ParsePrefix(addr.String()); err == nil && p == want {
+			t.Logf("adapter IPv4: %s", p)
+			return p.Addr().String()
+		}
+	}
+	t.Fatalf("adapter %s has %v, want %s", name, addrs, want)
+	return ""
 }
 
 // adapterBytes returns received and sent byte counters for the adapter.
@@ -191,12 +200,10 @@ func waitForAdapterGone(t *testing.T, name string, timeout time.Duration) bool {
 	return false
 }
 
-func TestTunEndToEnd(t *testing.T) {
-	if os.Getenv("HALO_TUN_E2E") != "1" {
-		t.Skip("set HALO_TUN_E2E=1 to run the elevated TUN verification; " +
-			"it raises a real UAC prompt that a human must accept")
-	}
-	core := singboxPath(t)
+// stagedTunClient is only used when no service registration exists.
+func stagedTunClient(t *testing.T) (*pipeClient, string) {
+	t.Helper()
+	core := corePath(t)
 	stage := t.TempDir()
 	corePath := stageCore(t, core, stage)
 	tunServiceBinary(t, stage)
@@ -205,8 +212,6 @@ func TestTunEndToEnd(t *testing.T) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		t.Fatal(err)
 	}
-
-	const adapter = "clash-halo-e2e"
 
 	port := freePort(t)
 	cfg := fmt.Sprintf(`{
@@ -217,34 +222,149 @@ func TestTunEndToEnd(t *testing.T) {
 }`, port)
 
 	hostCmd := exec.Command(hostExe, "-no-tray", "-dir", base)
-	hostCmd.Env = append(envWithout("HALO_SINGBOX"), "HALO_SINGBOX="+corePath)
-	stdout, err := hostCmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	hostCmd.Stderr = hostCmd.Stdout
+	hostCmd.Env = append(envWithout("HALO_MIHOMO"), "HALO_MIHOMO="+corePath)
+	hostCmd.Stdout, hostCmd.Stderr = os.Stderr, os.Stderr
 	if err := hostCmd.Start(); err != nil {
 		t.Fatalf("start host: %v", err)
 	}
-	hostLog := &strings.Builder{}
-	go func() { _, _ = io.Copy(hostLog, stdout) }()
 	t.Cleanup(func() {
-		_ = hostCmd.Process.Kill()
-		_, _ = hostCmd.Process.Wait()
+		if err := exec.Command(hostExe, "--shutdown", "--dir", base).Run(); err != nil {
+			t.Errorf("shutdown staged host: %v", err)
+		}
+		if err := hostCmd.Wait(); err != nil {
+			t.Errorf("wait for staged host: %v", err)
+		}
 	})
-
 	client := dialHost(t, base)
+	t.Cleanup(func() { client.conn.Close() })
 
 	// TUN must be advertised now that the service binary sits beside the core.
 	status := client.callSlow(t, contract.ActionHostStatus, nil, 20*time.Second)
 	statusPayload, _ := status.Result.(map[string]any)
 	if statusPayload["tunSupported"] != true {
-		t.Fatalf("host does not offer TUN: %v (host log: %s)", statusPayload, hostLog.String())
+		t.Fatalf("host does not offer TUN: %v", statusPayload)
 	}
 
 	if resp := client.callSlow(t, contract.ActionConfigApply,
 		map[string]any{"config": cfg, "startCore": true}, 60*time.Second); !resp.Ok {
 		t.Fatalf("config.apply failed: %+v", resp.Error)
+	}
+
+	return client, base
+}
+
+// installedTunClient uses the running host. The service has one machine-wide
+// registration, so installing a temporary copy would replace the user's service.
+func installedTunClient(t *testing.T, cfg tunservice.Config) *pipeClient {
+	t.Helper()
+	base := os.Getenv("HALO_TUN_E2E_DIR")
+	if base == "" || !strings.EqualFold(filepath.Clean(base), filepath.Clean(cfg.DataDir)) {
+		t.Fatal("已有 TUN 服务。请通过 HALO_TUN_E2E_DIR 指定运行中宿主的数据目录")
+	}
+	svc := tunservice.NewClient(cfg.PipeName, 2*time.Second)
+	ping, err := svc.Ping(context.Background())
+	if err != nil || ping.ServiceState != "stopped" || ping.CoreRuntime < tunservice.CoreRuntimeVersion {
+		t.Fatalf("需要可用且空闲的 TUN 服务，当前状态 %q，运行时版本 %d，错误 %v", ping.ServiceState, ping.CoreRuntime, err)
+	}
+	client := dialHost(t, base)
+	t.Cleanup(func() { client.conn.Close() })
+	before := client.snapshot(t)
+	if before["tunState"] != "disabled" || before["coreState"] != "running" ||
+		before["coreWanted"] != true || before["speedTestRunning"] == true {
+		t.Fatal("测试需要已启动的普通内核、关闭的 TUN 且无测速任务")
+	}
+	proxy := before["systemProxy"].(map[string]any)
+	if proxy["status"] != "off" && (proxy["status"] != "ready" || proxy["previousEnable"] != float64(0)) {
+		t.Fatal("系统代理状态不适合自动还原")
+	}
+	t.Cleanup(func() {
+		after := client.snapshot(t)
+		if after["tunState"] != "disabled" || after["coreState"] != "running" ||
+			after["configHash"] != before["configHash"] || after["activeNodeId"] != before["activeNodeId"] {
+			t.Fatal("普通内核、节点或配置已变化，跳过系统代理写入")
+		}
+		if proxy["status"] == "off" {
+			if after["systemProxy"].(map[string]any)["status"] != "off" {
+				t.Error("测试前关闭的系统代理状态已改变")
+			}
+			return
+		}
+		if after["systemProxy"].(map[string]any)["status"] != "ready" {
+			win, err := sysproxy.New().Read()
+			if err != nil || win.Enable || win.Server != proxy["previousValue"] {
+				t.Fatalf("系统代理设置已变化，无法还原: %v", err)
+			}
+			resp := client.call(t, contract.ActionSystemProxy, map[string]any{"enabled": true, "endpoint": proxy["endpoint"]})
+			if !resp.Ok {
+				t.Fatalf("还原系统代理失败: %+v", resp.Error)
+			}
+		}
+		for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); {
+			p := client.snapshot(t)["systemProxy"].(map[string]any)
+			if p["status"] == "ready" && p["endpoint"] == proxy["endpoint"] {
+				t.Log("original system proxy restored")
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatal("原系统代理未就绪")
+	})
+	return client
+}
+
+// Run the opt-in probes while the same elevated process owns the adapter.
+func runTunProbes(t *testing.T, client *pipeClient, adapter string, pid float64) {
+	t.Helper()
+	names := []string{"TestDNSRelayPublicUnderTun", "TestProbeConfigThroughPhysicalEgress", "TestTunBypassRunsProbeWithRealTun",
+		"TestTunBypassRawTCPWithRealTun", "TestTunBypassDownloadWithRealTun"}
+	cmd := exec.Command("go", "test", "-count=1", "-v", "-timeout=2m", "-run", "^("+strings.Join(names, "|")+")$", "./internal/app")
+	cmd.Dir = ".."
+	cmd.Env = append(envWithout("HALO_PROBE_EGRESS_EXCLUDE"), "HALO_PROBE_EGRESS_EXCLUDE="+adapter)
+	out, err := cmd.CombinedOutput()
+	t.Logf("TUN probes:\n%s", out)
+	if err != nil {
+		t.Fatalf("TUN probes: %v", err)
+	}
+	for _, name := range names {
+		if !strings.Contains(string(out), "--- PASS: "+name+" (") {
+			t.Fatalf("probe did not run to completion: %s", name)
+		}
+	}
+	s := client.snapshot(t)
+	if s["tunState"] != "enabled" || s["tunElevated"] != true || s["tunAdapter"] != adapter || s["tunPid"] != pid {
+		t.Fatal("TUN session changed during the probes")
+	}
+}
+
+func TestTunEndToEnd(t *testing.T) {
+	if os.Getenv("HALO_TUN_E2E") != "1" {
+		t.Skip("set HALO_TUN_E2E=1 to run the elevated TUN verification")
+	}
+	const adapter = "clash-halo-e2e"
+	if _, err := net.InterfaceByName(adapter); err == nil {
+		t.Fatal("test adapter already exists")
+	}
+	var client *pipeClient
+	q := tunservice.Query()
+	if q.Installed {
+		client = installedTunClient(t, q.Config)
+		t.Log("using registered TUN service and current configuration")
+	} else {
+		if q.Problem != "" || os.Getenv("HALO_TUN_E2E_DIR") != "" {
+			t.Fatalf("cannot verify installed service: %s", q.Problem)
+		}
+		var stagedDir string
+		client, stagedDir = stagedTunClient(t)
+		t.Cleanup(func() {
+			cfg, installed := tunservice.Installed()
+			if !installed || !strings.EqualFold(cfg.DataDir, stagedDir) {
+				return
+			}
+			resp := client.callSlow(t, contract.ActionTunServiceUninstall, nil, 150*time.Second)
+			if !resp.Ok {
+				t.Errorf("uninstall test TUN service: %+v", resp.Error)
+			}
+		})
 	}
 
 	// Once TUN is on, every later exit path must turn it off again, including a
@@ -262,16 +382,15 @@ func TestTunEndToEnd(t *testing.T) {
 		waitForAdapterGone(t, adapter, 20*time.Second)
 	}()
 
-	t.Log("enabling TUN — accept the UAC prompt for the one-time service install now")
-	// strictRoute is left off for the first run: it installs firewall rules, and
-	// a verification run should not change more of the machine than it must.
+	t.Log("enabling TUN")
+	runProbes := os.Getenv("HALO_PROBE_EGRESS_NET") == "1"
 	resp := client.callSlow(t, contract.ActionTunSetEnabled, map[string]any{
 		"enabled":     true,
 		"adapterName": adapter,
-		"strictRoute": false,
+		"strictRoute": runProbes,
 	}, 180*time.Second)
 	if !resp.Ok {
-		t.Fatalf("tun.setEnabled(true) failed: %+v\nhost log:\n%s", resp.Error, hostLog.String())
+		t.Fatalf("tun.setEnabled(true) failed: %+v", resp.Error)
 	}
 	tunOn = true
 
@@ -300,10 +419,9 @@ func TestTunEndToEnd(t *testing.T) {
 	if !strings.HasPrefix(up, "Up") {
 		t.Fatalf("adapter %q is not Up: %q", adapter, up)
 	}
-	addresses := adapterAddresses(t, adapter)
-	t.Logf("adapter IPv4 addresses: %q", addresses)
-	if !strings.Contains(addresses, "172.19.0.1") {
-		t.Fatalf("adapter does not carry the configured address: %q", addresses)
+	tunSourceIP := adapterSource(t, adapter)
+	if psOutput(t, "Get-NetRoute -InterfaceAlias '"+adapter+"' -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Select-Object -ExpandProperty InterfaceIndex") == "" {
+		t.Fatal("no IPv4 default route through the TUN adapter")
 	}
 	t.Logf("default route: %s", psOutput(t, "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | "+
 		"Sort-Object RouteMetric | Select-Object -First 3 | "+
@@ -311,12 +429,6 @@ func TestTunEndToEnd(t *testing.T) {
 
 	// Proof that traffic really traverses the tunnel: pin the request's source
 	// address to the tunnel's own IP and require the adapter's counters to move.
-	//
-	// Pinning matters on this machine. Another TUN adapter (singbox_tun) already
-	// installs a competing default route at the same metric, so letting Windows
-	// choose would make a rising counter ambiguous. The address 172.19.0.1
-	// belongs only to our adapter, so a packet sourced from it must enter the
-	// TUN.
 	beforeRx, beforeTx, ok := adapterBytes(t, adapter)
 	if !ok {
 		t.Fatalf("cannot read adapter statistics, so traffic through the tunnel is unproven")
@@ -330,7 +442,10 @@ func TestTunEndToEnd(t *testing.T) {
 	})
 	t.Logf("request sourced from %s: status=%d bodyBytes=%d", tunSourceIP, code, size)
 
-	afterRx, afterTx, _ := adapterBytes(t, adapter)
+	afterRx, afterTx, ok := adapterBytes(t, adapter)
+	if !ok {
+		t.Fatal("adapter counters unavailable after transfer")
+	}
 	deltaRx, deltaTx := afterRx-beforeRx, afterTx-beforeTx
 	t.Logf("adapter bytes after: rx=%d tx=%d (delta rx=%d tx=%d)",
 		afterRx, afterTx, deltaRx, deltaTx)
@@ -341,6 +456,9 @@ func TestTunEndToEnd(t *testing.T) {
 	if deltaRx < 2048 && deltaTx < 2048 {
 		t.Fatalf("adapter counters barely moved (rx +%d, tx +%d): traffic did not go through the tunnel",
 			deltaRx, deltaTx)
+	}
+	if runProbes {
+		runTunProbes(t, client, adapter, pid)
 	}
 
 	// Disabling must restore the machine: adapter gone, and the host back to a
@@ -365,21 +483,8 @@ func TestTunEndToEnd(t *testing.T) {
 	if exited, err := processExited(int(pid)); err != nil || !exited {
 		t.Fatalf("elevated core pid %d survived disable (exited=%v err=%v)", int(pid), exited, err)
 	}
-
-	// Leave the machine as it was found: the service is a persistent
-	// registration, unlike the retired per-run helper. This costs one more UAC
-	// prompt; a failed run before this point must be cleaned up by running
-	// `halo-tun-service.exe --uninstall` as administrator.
-	t.Log("uninstalling the TUN service — accept the UAC prompt to leave no registration behind")
-	resp = client.callSlow(t, contract.ActionTunServiceUninstall, nil, 120*time.Second)
-	if !resp.Ok {
-		t.Fatalf("tun.serviceUninstall failed: %+v", resp.Error)
-	}
-	t.Log("TUN service uninstalled")
+	t.Logf("confirmed elevated core pid %d exited", int(pid))
 }
-
-// tunSourceIP is the address the stub config assigns to the tunnel.
-const tunSourceIP = "172.19.0.1"
 
 // httpGetThroughTunnel fetches the first URL that answers, with the source
 // address pinned to the tunnel.

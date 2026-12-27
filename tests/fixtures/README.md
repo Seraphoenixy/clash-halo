@@ -1,22 +1,16 @@
 # Clash Halo 测试语料
 
-这些文件是各包 `test/` 的共同输入。约定：
-
-- 每个文件只验证一件事，失败时能直接看出是哪种输入的哪条规则出了问题。
-- `golden/` 下的期望值与实现分开存放，避免“把实际输出写成期望值”的自我确认。
-- 所有凭据均为占位值，不含真实服务地址或密码。
+Rust 导入测试使用分享链接、Base64、Clash YAML 和出站 JSON 样本。空输入、空白和随机文本由测试直接构造。Go 宿主和 TUN 服务共用入站配置样本。
 
 ## 目录
 
 | 路径 | 用途 |
 | --- | --- |
 | `share_links/basic.txt` | 常见协议的分享链接，每行一条 |
-| `share_links/bad_lines.txt` | 结构错误、不应被静默丢弃的行 |
+| `share_links/bad_lines.txt` | 混合输入，检查成功数与失败数之和 |
 | `share_links/base64.txt` | Base64 包裹的订阅正文 |
 | `clash/yaml_basic.yaml` | Clash 风格 `proxies:` 列表 |
 | `clash/yaml_bad.yaml` | 缺字段 / 类型错误 |
-| `singbox/json_basic.json` | sing-box `outbounds` |
+| `singbox/json_basic.json` | 旧版 `outbounds` 导入格式 |
 | `singbox/json_bad.json` | 非法结构 |
-| `singbox/tun_inbound.json` | TUN 入站默认值契约：Dart 生成与 host 注入必须逐字节一致 |
-| `malformed/empty.txt` | 空正文 |
-| `malformed/random.txt` | 无可用节点 |
+| `halo/tun_inbound.json` | Windows 宿主与 TUN 服务使用的默认入站配置 |

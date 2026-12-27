@@ -35,12 +35,8 @@ const probeDoHURL = "https://223.5.5.5/dns-query"
 // sockets and outbounds to the physical adapter keeps measurement traffic off
 // both the system proxy and the tunnel.
 type probeEgress struct {
-	Name    string
-	IPv4    net.IP
-	IfIndex uint32
-	// DNS is the upstream resolver host:port reachable from the physical
-	// adapter. The relay below forwards loopback queries to it.
-	DNS string
+	Name string
+	IPv4 net.IP
 	// DNSListen is the loopback address the relay listens on while a probe run
 	// is in flight. It is what the probe core is configured to use.
 	DNSListen string
@@ -79,9 +75,8 @@ func discoverProbeEgress(excludeAdapter string) (*probeEgress, error) {
 	}
 
 	type candidate struct {
-		egress  probeEgress
-		score   uint64
-		gateway bool
+		egress probeEgress
+		score  uint64
 	}
 	var best *candidate
 	for adapter := first; adapter != nil; adapter = adapter.Next {
@@ -93,7 +88,7 @@ func discoverProbeEgress(excludeAdapter string) (*probeEgress, error) {
 			continue
 		}
 		name := windows.UTF16PtrToString(adapter.FriendlyName)
-		if excludeAdapter != "" && strings.EqualFold(name, excludeAdapter) {
+		if name == "" || strings.EqualFold(name, excludeAdapter) {
 			continue
 		}
 		ip := firstIPv4Unicast(adapter.FirstUnicastAddress)
@@ -108,20 +103,7 @@ func discoverProbeEgress(excludeAdapter string) (*probeEgress, error) {
 		if best != nil && score >= best.score {
 			continue
 		}
-		dns := firstIPv4DNSServer(adapter.FirstDnsServerAddress)
-		if dns == "" {
-			dns = "223.5.5.5:53"
-		}
-		best = &candidate{
-			egress: probeEgress{
-				Name:    name,
-				IPv4:    ip,
-				IfIndex: adapter.IfIndex,
-				DNS:     dns,
-			},
-			score:   score,
-			gateway: gateway,
-		}
+		best = &candidate{egress: probeEgress{Name: name, IPv4: ip}, score: score}
 	}
 	if best == nil {
 		return nil, fmt.Errorf("找不到可用的物理网卡（已排除 %q）", excludeAdapter)
@@ -136,15 +118,6 @@ func firstIPv4Unicast(list *windows.IpAdapterUnicastAddress) net.IP {
 		}
 	}
 	return nil
-}
-
-func firstIPv4DNSServer(list *windows.IpAdapterDnsServerAdapter) string {
-	for entry := list; entry != nil; entry = entry.Next {
-		if ip := sockaddrIPv4(entry.Address); ip != nil {
-			return net.JoinHostPort(ip.String(), "53")
-		}
-	}
-	return ""
 }
 
 func hasIPv4Gateway(list *windows.IpAdapterGatewayAddress) bool {
@@ -187,13 +160,7 @@ func (e *probeEgress) resolve(ctx context.Context, host string) (net.IP, error) 
 	if ip := net.ParseIP(host); ip != nil {
 		return ip, nil
 	}
-	server := e.DNS
-	useRelay := e.DNSListen != ""
-	if useRelay {
-		// The TUN path forwards loopback queries over DoH; resolve through
-		// that relay so raw TCP/UDP probes use the same physical DNS path.
-		server = e.DNSListen
-	}
+	server := e.DNSListen
 	if server == "" {
 		return nil, errors.New("没有可用于测试的 DNS 服务器")
 	}
@@ -201,14 +168,6 @@ func (e *probeEgress) resolve(ctx context.Context, host string) (net.IP, error) 
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			dialer := &net.Dialer{Timeout: 4 * time.Second}
-			if !useRelay {
-				switch {
-				case strings.HasPrefix(network, "tcp"):
-					dialer.LocalAddr = &net.TCPAddr{IP: e.IPv4}
-				default:
-					dialer.LocalAddr = &net.UDPAddr{IP: e.IPv4}
-				}
-			}
 			return dialer.DialContext(ctx, network, server)
 		},
 	}
@@ -224,39 +183,16 @@ func (e *probeEgress) resolve(ctx context.Context, host string) (net.IP, error) 
 	return nil, fmt.Errorf("%s 没有 IPv4 地址", host)
 }
 
-// dnsRelay forwards loopback DNS queries from the probe core to the physical
-// resolver, from a socket bound to the physical adapter. The probe core sees a
-// loopback server (never captured by the TUN); the wire query egresses on the
-// physical path.
+// dnsRelay receives loopback DNS datagrams and forwards them over HTTPS
+// through the selected physical adapter.
 type dnsRelay struct {
-	conn      *net.UDPConn
-	upstream  *net.UDPAddr
-	local     net.IP
-	dohURL    string
-	client    *http.Client
-	transport *http.Transport
-	once      sync.Once
+	conn   *net.UDPConn
+	dohURL string
+	client *http.Client
+	once   sync.Once
 }
 
-func startDNSRelay(e *probeEgress) (*dnsRelay, error) {
-	listen, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return nil, err
-	}
-	upstream, err := net.ResolveUDPAddr("udp4", e.DNS)
-	if err != nil {
-		_ = listen.Close()
-		return nil, err
-	}
-	r := &dnsRelay{conn: listen, upstream: upstream, local: e.IPv4}
-	go r.serve()
-	return r, nil
-}
-
-// startDoHRelay is the TUN-safe variant: it listens on loopback for the probe
-// core, then sends each DNS message over HTTPS from the physical source
-// address. The host never sends the query through the tunnel.
-func startDoHRelay(e *probeEgress) (*dnsRelay, error) {
+func startDoHRelay(e *probeEgress, endpoint string) (*dnsRelay, error) {
 	listen, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return nil, err
@@ -272,11 +208,9 @@ func startDoHRelay(e *probeEgress) (*dnsRelay, error) {
 		ResponseHeaderTimeout: 4 * time.Second,
 	}
 	r := &dnsRelay{
-		conn:      listen,
-		local:     e.IPv4,
-		dohURL:    probeDoHURL,
-		client:    &http.Client{Transport: transport, Timeout: 6 * time.Second},
-		transport: transport,
+		conn:   listen,
+		dohURL: endpoint,
+		client: &http.Client{Transport: transport, Timeout: 6 * time.Second},
 	}
 	go r.serve()
 	return r, nil
@@ -297,39 +231,11 @@ func (r *dnsRelay) serve() {
 }
 
 func (r *dnsRelay) forward(query []byte, from *net.UDPAddr) {
-	var response []byte
-	var err error
-	if r.dohURL != "" {
-		response, err = r.forwardDoH(query)
-	} else {
-		response, err = r.forwardUDP(query)
-	}
+	response, err := r.forwardDoH(query)
 	if err != nil {
 		return
 	}
 	_, _ = r.conn.WriteToUDP(response, from)
-}
-
-func (r *dnsRelay) forwardUDP(query []byte) ([]byte, error) {
-	// Bind an unconnected socket to the physical source address and use
-	// WriteToUDP. DialUDP with the same LocalAddr returned no response under a
-	// live TUN even though an equivalent bound sendto did; the unconnected
-	// form is what the raw probes already use and is the path verified here.
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: r.local})
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
-	if _, err := conn.WriteToUDP(query, r.upstream); err != nil {
-		return nil, err
-	}
-	response := make([]byte, 4096)
-	n, _, err := conn.ReadFromUDP(response)
-	if err != nil {
-		return nil, err
-	}
-	return response[:n], nil
 }
 
 func (r *dnsRelay) forwardDoH(query []byte) ([]byte, error) {
@@ -360,16 +266,14 @@ func (r *dnsRelay) forwardDoH(query []byte) ([]byte, error) {
 func (r *dnsRelay) Close() {
 	r.once.Do(func() {
 		_ = r.conn.Close()
-		if r.transport != nil {
-			r.transport.CloseIdleConnections()
-		}
+		r.client.CloseIdleConnections()
 	})
 }
 
 // applyProbeEgress rewrites a disposable probe config so every outbound and
 // every DNS lookup uses the physical adapter and the relay.
-func applyProbeEgress(config map[string]any, e *probeEgress, dnsAddr string) error {
-	if e == nil {
+func applyProbeEgress(config map[string]any, e *probeEgress) error {
+	if e == nil || e.Name == "" {
 		return errors.New("缺少测试出口")
 	}
 	outbounds, ok := config["outbounds"].([]any)
@@ -381,29 +285,12 @@ func applyProbeEgress(config map[string]any, e *probeEgress, dnsAddr string) err
 		if !ok {
 			continue
 		}
-		kind, _ := outbound["type"].(string)
-		switch kind {
-		case "block", "selector", "urltest":
-			// No dial fields; adding them would fail validation.
+		if outbound["type"] == "block" {
 			continue
 		}
-		// Do not set bind_interface here. On Windows the pinned core's
-		// bind_interface path timed out under a live TUN even when the source
-		// address was already correct. Binding the physical source address is
-		// sufficient: Windows picks the route from that address, and it is the
-		// same mechanism the raw TCP/UDP probes and DNS relay use.
-		outbound["inet4_bind_address"] = e.IPv4.String()
+		outbound["bind_interface"] = e.Name
 	}
-
-	route, _ := config["route"].(map[string]any)
-	if route == nil {
-		route = map[string]any{}
-		config["route"] = route
-	}
-	route["auto_detect_interface"] = false
-	route["default_domain_resolver"] = map[string]any{"server": "probe-local"}
-
-	host, portText, err := net.SplitHostPort(dnsAddr)
+	host, portText, err := net.SplitHostPort(e.DNSListen)
 	if err != nil {
 		return err
 	}
@@ -418,7 +305,6 @@ func applyProbeEgress(config map[string]any, e *probeEgress, dnsAddr string) err
 			"server":      host,
 			"server_port": port,
 		}},
-		"final": "probe-local",
 	}
 	return nil
 }

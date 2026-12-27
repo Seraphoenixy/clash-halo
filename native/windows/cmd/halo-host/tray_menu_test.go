@@ -235,7 +235,7 @@ func TestBuildTrayMenuWithoutNodesKeepsTheEntry(t *testing.T) {
 func newTrayTestApp(t *testing.T) *app.App {
 	t.Helper()
 	dir := t.TempDir()
-	paths := app.DefaultPaths(dir, filepath.Join(dir, "sing-box.exe"))
+	paths := app.DefaultPaths(dir, filepath.Join(dir, "mihomo.exe"))
 	a, err := app.New(paths, "test")
 	if err != nil {
 		t.Fatalf("app.New: %v", err)

@@ -51,7 +51,7 @@ func (p *coreEgressProbe) Check(targets []string) error {
 	if p == nil || p.controller == "" {
 		return errNoController
 	}
-	return p.checkOutbound("direct", targets, "直连")
+	return p.checkOutbound("DIRECT", targets, "直连")
 }
 
 // CheckProxy is Check for the node's own outbound.
